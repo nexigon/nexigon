@@ -49,8 +49,9 @@
   `nexigon.system-runtime.refresh` command runs. Set `refresh-interval-secs`
   to change the interval.
   `health-node` names the health check that represents the device. The Agent
-  also publishes its own component `nexigon.agent` and the health check
-  `nexigon.agent.hub`, which is healthy while it is connected to Nexigon Hub.
+  also publishes the health check `nexigon.agent.hub`, which is healthy while
+  it is connected to Nexigon Hub. The Agent declares no component of its own;
+  the system image that provides it declares it.
   The report records since when the device and its checks have their states and
   their recent changes. The Agent attempts each batch of up to 20 changes once
   as device events in the `system-runtime` category, with optional `node` and

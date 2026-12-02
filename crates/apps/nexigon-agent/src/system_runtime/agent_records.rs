@@ -1,13 +1,16 @@
 //! Records that the agent publishes about itself.
 //!
-//! The agent declares the component `nexigon.agent` and the observed health
-//! node `nexigon.agent.hub`, and publishes the status of the node: healthy
+//! The agent declares the observed health node `nexigon.agent.hub` and
+//! publishes the status of the node: healthy
 //! while the agent is connected to Nexigon Hub, not usable while it is
 //! disconnected, and unknown before its first connection attempt completes.
 //! Other software on the device, such as an update controller, can thereby
 //! require a connection to Nexigon Hub, for example, before committing an
 //! update. [`publish`] writes the records and updates the status until it is
 //! cancelled. [`remove`] removes the records.
+//!
+//! The agent does not declare a component for itself: the system image that
+//! provides the agent owns it.
 
 use std::io;
 use std::os::unix::fs::PermissionsExt;
@@ -17,7 +20,6 @@ use std::time::Duration;
 
 use serde::Serialize;
 use system_runtime_spec::publish::publish_status;
-use system_runtime_spec::types::component::ComponentDeclaration;
 use system_runtime_spec::types::health::Answer;
 use system_runtime_spec::types::health::HealthContext;
 use system_runtime_spec::types::health::HealthNode;
@@ -30,8 +32,8 @@ use tracing::warn;
 use crate::hub_link::HubConnectionState;
 use crate::hub_link::HubLink;
 
-/// ID of the agent's component and owner of its records.
-pub(crate) const COMPONENT_ID: &str = "nexigon.agent";
+/// Owner of the agent's records.
+pub(crate) const OWNER_ID: &str = "nexigon.agent";
 /// ID of the health node of the connection to Nexigon Hub.
 pub(crate) const HUB_NODE_ID: &str = "nexigon.agent.hub";
 
@@ -40,7 +42,6 @@ const STATUS_INTERVAL: Duration = Duration::from_secs(30);
 /// Validity of a status record, which tolerates two missed updates.
 const STATUS_MAX_AGE: Duration = Duration::from_secs(90);
 
-const COMPONENT_FILE: &str = "run/system-runtime/components/nexigon-agent.json";
 const NODE_FILE: &str = "run/system-runtime/health/nodes/nexigon-agent.json";
 const STATUS_FILE: &str = "run/system-runtime/health/status/nexigon.agent.hub.json";
 const LEGACY_STATUS_FILE: &str = "run/system-runtime/health/status/nexigon-agent-hub.json";
@@ -49,8 +50,8 @@ const LEGACY_STATUS_FILE: &str = "run/system-runtime/health/status/nexigon-agent
 ///
 /// The status follows the state of `link`, and the agent renews it
 /// periodically, so that it expires if the agent stops. The agent writes the
-/// component and the health node with the first status and again with later
-/// ones until it succeeds.
+/// health node with the first status and again with later ones until it
+/// succeeds.
 pub(crate) async fn publish(
     root: PathBuf,
     mut link: HubLink,
@@ -90,7 +91,7 @@ pub(crate) async fn publish(
 ///
 /// Failures are logged, and the other records are still removed.
 pub(crate) fn remove(root: &Path) {
-    for file in [COMPONENT_FILE, NODE_FILE, STATUS_FILE, LEGACY_STATUS_FILE] {
+    for file in [NODE_FILE, STATUS_FILE, LEGACY_STATUS_FILE] {
         remove_record(&root.join(file));
     }
 }
@@ -103,23 +104,14 @@ fn remove_record(path: &Path) {
     }
 }
 
-/// Write the component and the health node of the agent.
+/// Write the health node of the agent.
 fn write_declarations(root: &Path) -> io::Result<()> {
-    write_record(
-        &root.join(COMPONENT_FILE),
-        &ComponentDeclaration::new(COMPONENT_ID)
-            .with_spec_version(Some(system_runtime_spec::SPEC_VERSION.into()))
-            .with_owner(Some(COMPONENT_ID.into()))
-            .with_label(Some("Nexigon Agent".into()))
-            .with_version(Some(env!("CARGO_PKG_VERSION").into())),
-    )?;
     write_record(
         &root.join(NODE_FILE),
         &HealthNode::new(HUB_NODE_ID.into())
             .with_spec_version(Some(system_runtime_spec::SPEC_VERSION.into()))
-            .with_owner(Some(COMPONENT_ID.into()))
+            .with_owner(Some(OWNER_ID.into()))
             .with_label(Some("Nexigon Hub connection".into()))
-            .with_components(Some(vec![COMPONENT_ID.into()]))
             .with_rule(Some(HealthRule::Observed(
                 ObservationRule::new()
                     .with_expected_tag(Some(nexigon_version::NEXIGON_GIT_VERSION.into())),
@@ -163,7 +155,7 @@ fn write_status(root: &Path, state: &HubConnectionState) -> io::Result<()> {
             STATUS_MAX_AGE.as_millis() as u64,
         )
         .with_spec_version(Some(system_runtime_spec::SPEC_VERSION.into()))
-        .with_owner(Some(COMPONENT_ID.into()))
+        .with_owner(Some(OWNER_ID.into()))
         .with_tag(Some(nexigon_version::NEXIGON_GIT_VERSION.into()))
         .with_message(Some(message)),
     )
@@ -196,7 +188,6 @@ mod tests {
     use system_runtime_spec::types::health::HealthContext;
     use tempfile::TempDir;
 
-    use super::COMPONENT_ID;
     use super::HUB_NODE_ID;
     use super::LEGACY_STATUS_FILE;
     use super::STATUS_FILE;
@@ -207,8 +198,9 @@ mod tests {
 
     /// The records are valid, and the node follows the connection: unknown
     /// while connecting, healthy while connected, and not usable while
-    /// disconnected. An older status file is replaced, and removing the
-    /// records removes both the node and its status.
+    /// disconnected. The agent declares no component of its own. An older
+    /// status file is replaced, and removing the records removes both the
+    /// node and its status.
     #[test]
     fn hub_node_follows_the_connection() {
         let root = TempDir::new().unwrap();
@@ -236,11 +228,7 @@ mod tests {
                 "{:?}",
                 records.diagnostics()
             );
-            assert!(
-                records
-                    .components()
-                    .any(|component| component.id == COMPONENT_ID)
-            );
+            assert_eq!(records.components().count(), 0);
             let report = records.evaluate_health(&HealthContext::current().unwrap());
             let result = report
                 .results
