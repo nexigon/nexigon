@@ -146,6 +146,9 @@ variant DeviceStatus {
     Warning,
     /// Device is connected but in an error state.
     Error,
+    /// Device is connected, but its reported health is unknown or a status
+    /// that this version does not know.
+    Unknown,
     /// Device is not connected.
     Offline,
 }
@@ -1038,6 +1041,10 @@ record DeviceFilter {
     /// Only devices that apply this profile.
     #[unstable(feature = "device_profiles")]
     profile?: DeviceProfileId,
+    /// Only connected devices whose `dev.nexigon.system.health` lists an issue
+    /// with the check of this ID.
+    #[unstable(feature = "system_runtime")]
+    health_issue?: string,
 }
 
 /// Group membership conditions, combined with AND.

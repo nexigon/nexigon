@@ -88,6 +88,10 @@ enum TaskKind {
     Operations,
     #[cfg(unix)]
     LocalApi,
+    #[cfg(target_os = "linux")]
+    SystemRuntime,
+    #[cfg(target_os = "linux")]
+    SystemRuntimeRecords,
 }
 
 impl TaskKind {
@@ -103,6 +107,10 @@ impl TaskKind {
             Self::Operations => "operation poller",
             #[cfg(unix)]
             Self::LocalApi => "local API listener",
+            #[cfg(target_os = "linux")]
+            Self::SystemRuntime => "System Runtime integration",
+            #[cfg(target_os = "linux")]
+            Self::SystemRuntimeRecords => "System Runtime record publisher",
         }
     }
 }
@@ -295,6 +303,32 @@ pub(crate) async fn run_sessions(
     });
     let mut app_updates = crate::rugix_apps::settings(&config);
     let mut firewall = crate::firewall::settings(&config, config_dir);
+    // The integration's settings and the notification of its refresh command.
+    #[cfg(target_os = "linux")]
+    let mut system_runtime = crate::system_runtime::settings(&config)
+        .unwrap_or_else(|error| {
+            error!(
+                error = format!("{error:#}"),
+                "invalid System Runtime integration configuration, the integration is disabled"
+            );
+            None
+        })
+        .map(|settings| (settings, Arc::new(Notify::new())));
+    #[cfg(target_os = "linux")]
+    let system_runtime_refresh_requested =
+        system_runtime.as_ref().map(|(_, refresh)| refresh.clone());
+    #[cfg(not(target_os = "linux"))]
+    let system_runtime_refresh_requested = {
+        if config
+            .integrations
+            .as_ref()
+            .and_then(|integrations| integrations.system_runtime.as_ref())
+            .is_some_and(|integration| integration.enabled == Some(true))
+        {
+            warn!("the System Runtime integration is only available on Linux");
+        }
+        None
+    };
     // Serializes changes of the device between the integrations.
     let device_lock = Arc::new(Mutex::new(()));
     let check_requested = Arc::new(Notify::new());
@@ -307,6 +341,7 @@ pub(crate) async fn run_sessions(
         app_updates.is_some().then(|| app_control.clone()),
         systemd.as_ref(),
         firewall.is_some().then(|| firewall_check_requested.clone()),
+        system_runtime_refresh_requested,
     );
     let command_slots = command_slots();
     let endpoints = SessionEndpoints {
@@ -347,6 +382,27 @@ pub(crate) async fn run_sessions(
     #[cfg(unix)]
     if let Some(local_api) = local_api_task(&config, link.clone(), stopping.clone()) {
         spawn_supervised(&mut agent_tasks, local_api);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some((settings, _)) = &system_runtime {
+        if settings.agent_records {
+            spawn_supervised(
+                &mut agent_tasks,
+                SupervisedTask::new(
+                    TaskKind::SystemRuntimeRecords,
+                    log_failure(
+                        TaskKind::SystemRuntimeRecords,
+                        crate::system_runtime::agent_records::publish(
+                            settings.root.clone(),
+                            link.clone(),
+                            stopping.clone(),
+                        ),
+                    ),
+                ),
+            );
+        } else {
+            crate::system_runtime::agent_records::remove(&settings.root);
+        }
     }
 
     // When the agent stops, the system update and app loops interrupt an
@@ -453,6 +509,25 @@ pub(crate) async fn run_sessions(
                         shutdown_requested.clone(),
                     )),
                 ));
+            }
+            #[cfg(target_os = "linux")]
+            if let Some((settings, refresh)) = system_runtime.take() {
+                spawn_supervised(
+                    &mut agent_tasks,
+                    SupervisedTask::new(
+                        TaskKind::SystemRuntime,
+                        log_failure(
+                            TaskKind::SystemRuntime,
+                            crate::system_runtime::run(
+                                settings,
+                                link.clone(),
+                                session_device_id.clone(),
+                                refresh,
+                                stopping.clone(),
+                            ),
+                        ),
+                    ),
+                );
             }
             if let Some(settings) = app_updates.take() {
                 integrations.push((
@@ -769,6 +844,7 @@ fn command_registry(
     apps: Option<AppControl>,
     systemd: Option<&SystemdControl>,
     firewall_check: Option<Arc<Notify>>,
+    system_runtime_refresh_requested: Option<Arc<Notify>>,
 ) -> Option<Arc<CommandRegistry>> {
     let commands = config.commands.as_ref();
     let custom_commands = commands.and_then(|h| h.enabled).unwrap_or(false);
@@ -777,6 +853,7 @@ fn command_registry(
         && apps.is_none()
         && systemd.is_none()
         && firewall_check.is_none()
+        && system_runtime_refresh_requested.is_none()
     {
         return None;
     }
@@ -794,6 +871,17 @@ fn command_registry(
                 .with_description(Some("Request an immediate system update check.".into()))
                 .with_category(Some("OTA".into())),
             notify_handler(check_requested),
+        );
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(refresh_requested) = system_runtime_refresh_requested {
+        registry.register_builtin(
+            DeviceCommandDescriptor::new(crate::system_runtime::REFRESH_COMMAND)
+                .with_description(Some(
+                    "Evaluate the components and health of the device and report them.".into(),
+                ))
+                .with_category(Some("System Runtime".into())),
+            notify_handler(refresh_requested),
         );
     }
     if let Some(apps) = apps {
@@ -854,10 +942,10 @@ fn command_registry(
     Some(Arc::new(registry))
 }
 
-/// Handler of a command that requests a check of an integration.
-fn notify_handler(check_requested: Arc<Notify>) -> BuiltinHandler {
+/// Handler of a command that wakes an integration, for example for a check.
+fn notify_handler(requested: Arc<Notify>) -> BuiltinHandler {
     Arc::new(move |_, _items| {
-        check_requested.notify_one();
+        requested.notify_one();
         Box::pin(async { Ok(None) })
     })
 }
@@ -1259,6 +1347,7 @@ mod tests {
             config,
             system_updates.then(|| Arc::new(Notify::new())),
             apps.then(AppControl::default),
+            None,
             None,
             None,
         )?;

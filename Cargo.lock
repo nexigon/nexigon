@@ -82,6 +82,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2a4385e2e34eb35d6b3efe798b9eb88096925d87726c0798709bf56d9ed84af3"
 
 [[package]]
+name = "anyver"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5b6e296b0ae7923cead43ecb5df68f8b7368e1c78361bb6d51a47a5f267c5945"
+
+[[package]]
 name = "ariadne"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1232,9 +1238,10 @@ dependencies = [
  "serde_json",
  "sha2",
  "si-observability",
- "sidex",
+ "sidex 0.6.1",
  "sidex-build-rs",
  "sysinfo",
+ "system-runtime-spec",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
@@ -1253,7 +1260,7 @@ dependencies = [
  "nexigon-rpc",
  "serde",
  "serde_json",
- "sidex",
+ "sidex 0.6.1",
  "sidex-build-rs",
  "thiserror 2.0.18",
  "tokio",
@@ -1266,7 +1273,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
- "sidex",
+ "sidex 0.6.1",
  "sidex-build-rs",
  "thiserror 2.0.18",
  "tokio",
@@ -1282,7 +1289,7 @@ dependencies = [
  "serde",
  "serde_json",
  "si-crypto-hashes",
- "sidex",
+ "sidex 0.6.1",
  "sidex-build-rs",
 ]
 
@@ -1295,7 +1302,7 @@ dependencies = [
  "serde",
  "sha1",
  "sha2",
- "sidex",
+ "sidex 0.6.1",
  "tempfile",
  "x509-cert",
 ]
@@ -1318,7 +1325,7 @@ dependencies = [
  "serde_json",
  "si-crypto-hashes",
  "si-observability",
- "sidex",
+ "sidex 0.6.1",
  "sidex-build-rs",
  "thiserror 2.0.18",
  "tokio",
@@ -1380,7 +1387,7 @@ version = "0.1.0"
 dependencies = [
  "nexigon-api",
  "serde_json",
- "sidex",
+ "sidex 0.6.1",
  "sidex-types-openapi",
 ]
 
@@ -1399,7 +1406,7 @@ dependencies = [
  "rand",
  "serde",
  "sha2",
- "sidex",
+ "sidex 0.6.1",
 ]
 
 [[package]]
@@ -1425,7 +1432,7 @@ dependencies = [
  "nexigon-api",
  "serde",
  "serde_json",
- "sidex",
+ "sidex 0.6.1",
  "thiserror 2.0.18",
  "tokio",
  "tracing",
@@ -2442,6 +2449,20 @@ dependencies = [
 
 [[package]]
 name = "sidex"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c84d9251a5fbab171fe49739154739f5111b4bf019de0a358ba95bda11d256e"
+dependencies = [
+ "base64 0.23.1",
+ "indexmap",
+ "jiff",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "sidex"
 version = "0.6.1"
 source = "git+https://github.com/silitics/sidex.git?tag=v0.6.1#2c3e766de6939464df6814c0d8617698edc3f63c"
 dependencies = [
@@ -2461,7 +2482,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "sidex",
+ "sidex 0.6.1",
  "sidex-diagnostics",
  "sidex-ir",
 ]
@@ -2473,7 +2494,7 @@ source = "git+https://github.com/silitics/sidex.git?tag=v0.6.1#2c3e766de6939464d
 dependencies = [
  "serde",
  "serde_json",
- "sidex",
+ "sidex 0.6.1",
  "sidex-diagnostics",
  "sidex-gen",
  "sidex-ir",
@@ -2488,7 +2509,7 @@ dependencies = [
  "quote",
  "serde",
  "serde_json",
- "sidex",
+ "sidex 0.6.1",
  "sidex-diagnostics",
  "sidex-gen",
  "sidex-ir",
@@ -2501,7 +2522,7 @@ source = "git+https://github.com/silitics/sidex.git?tag=v0.6.1#2c3e766de6939464d
 dependencies = [
  "serde",
  "serde_json",
- "sidex",
+ "sidex 0.6.1",
  "sidex-diagnostics",
  "sidex-gen",
  "sidex-ir",
@@ -2531,7 +2552,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
- "sidex",
+ "sidex 0.6.1",
  "sidex-attrs-api",
  "sidex-attrs-json",
  "sidex-diagnostics",
@@ -2587,7 +2608,7 @@ name = "sidex-ir"
 version = "0.6.1"
 source = "git+https://github.com/silitics/sidex.git?tag=v0.6.1#2c3e766de6939464df6814c0d8617698edc3f63c"
 dependencies = [
- "sidex",
+ "sidex 0.6.1",
 ]
 
 [[package]]
@@ -2607,7 +2628,7 @@ dependencies = [
  "indexmap",
  "serde",
  "serde_json",
- "sidex",
+ "sidex 0.6.1",
 ]
 
 [[package]]
@@ -2617,7 +2638,7 @@ source = "git+https://github.com/silitics/sidex.git?tag=v0.6.1#2c3e766de6939464d
 dependencies = [
  "indexmap",
  "serde",
- "sidex",
+ "sidex 0.6.1",
  "sidex-build-rs",
  "sidex-types-json-schema",
 ]
@@ -2751,6 +2772,20 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-io-kit",
  "windows",
+]
+
+[[package]]
+name = "system-runtime-spec"
+version = "0.2.0"
+source = "git+https://github.com/rugix/system-runtime-spec.git?rev=ad0f5ab2e7004255e525776bf837e701734829a2#ad0f5ab2e7004255e525776bf837e701734829a2"
+dependencies = [
+ "anyver",
+ "rustix",
+ "serde",
+ "sidex 0.5.0",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tracing",
 ]
 
 [[package]]

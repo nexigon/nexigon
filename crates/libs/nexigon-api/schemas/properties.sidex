@@ -451,12 +451,40 @@ variant OtaUpdateBlockedCode {
 }
 
 /// Device health information (`dev.nexigon.system.health`).
+///
+/// Users and software on the device set the property. With the System Runtime
+/// integration enabled, Nexigon Agent sets it from the health of the device's
+/// health graph.
 record DeviceHealth {
     /// Health status of the device.
     status: DeviceHealthStatus,
+    /// Time since which the device has its current status.
+    ///
+    /// During boot grace, a pending device shows Unknown and retains the time
+    /// of its previous status.
+    since?: Timestamp,
+    /// Checks that need attention, most severe first.
+    issues?: [DeviceHealthIssue],
+}
+
+/// A check of a device that needs attention.
+record DeviceHealthIssue {
+    /// ID of the check.
+    check: string,
+    /// Human-readable name of the check.
+    label?: string,
+    /// Health status of the check.
+    status: DeviceHealthStatus,
+    /// Time since which the check has its current status.
+    ///
+    /// During boot grace, a pending check shows Unknown and retains the time
+    /// of its previous status.
+    since?: Timestamp,
 }
 
 /// Device health status.
+///
+/// Readers treat statuses that they do not know as `unknown`.
 #[json(tagged = externally, rename_all = "lowercase")]
 variant DeviceHealthStatus {
     /// Device is operating normally.
@@ -465,6 +493,11 @@ variant DeviceHealthStatus {
     Degraded,
     /// Device is in an error state.
     Error,
+    /// The available information does not determine the device's health.
+    Unknown,
+    /// Status that a later version defines.
+    #[json(fallback)]
+    Other: string,
 }
 
 /// Service export information.

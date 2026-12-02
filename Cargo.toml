@@ -34,6 +34,7 @@ sha1 = "0.10"
 sha2 = "0.10"
 static_assertions = "1.1"
 sysinfo = "0.37.0"
+system-runtime-spec = { git = "https://github.com/rugix/system-runtime-spec.git", rev = "ad0f5ab2e7004255e525776bf837e701734829a2" }
 thiserror = "2.0"
 tokio = { version = "1.0", features = ["full"] }
 tokio-util = { version = "0.7", features = ["rt"] }

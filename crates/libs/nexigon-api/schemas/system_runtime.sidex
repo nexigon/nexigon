@@ -1,0 +1,458 @@
+//! Types of the System Runtime integration.
+//!
+//! The [System Runtime Specification](https://github.com/rugix/system-runtime-spec)
+//! describes the components of a device and its health. Nexigon Agent evaluates
+//! the records that the parts of a device publish and reports the results to
+//! Nexigon Hub.
+
+import datetime::Timestamp
+
+/// System Runtime report (`dev.nexigon.system-runtime.report`).
+///
+/// Components and health of a device, published by the System Runtime
+/// integration of Nexigon Agent. The integration reads the records of the
+/// device, checks the compatibility of its components, and evaluates its
+/// health. It publishes the report when the results change and periodically,
+/// so that measured values and observation times can be older than the report.
+///
+/// The report follows version 1.0 of the specification, which is a draft. The
+/// contract evolves compatibly within a format version: later versions only
+/// add optional fields and cases. Readers ignore fields that they do not know
+/// and treat unknown cases as unknown. Readers do not interpret a report with a
+/// format version that they do not support.
+#[unstable(feature = "system_runtime")]
+record SystemRuntimeReport {
+    /// Format version of the property.
+    ///
+    /// Defaults to 1, the format that this version of the contract defines.
+    #[validate({ 1 <= _ }, message = "Format version must be at least 1.")]
+    format_version?: u32,
+    /// Version of the specification that the integration implements, such as
+    /// `1.0`.
+    spec_version: string,
+    /// Time at which the integration read and evaluated the records.
+    evaluated_at: Timestamp,
+    /// Health of the device, which the integration also publishes in
+    /// `dev.nexigon.system.health`.
+    device: SystemRuntimeDeviceHealth,
+    /// Health nodes and their results, in the order of their definitions.
+    ///
+    /// Nodes with the same ID have one entry.
+    health_nodes: [SystemRuntimeHealthNode],
+    /// Components of the device, in the order in which the integration read
+    /// them.
+    components: [SystemRuntimeComponent],
+    /// Whether the components are compatible with each other.
+    ///
+    /// False if there are compatibility problems or error diagnostics about
+    /// components or directory configurations.
+    consistent: bool,
+    /// Constraints between the components that are violated.
+    compatibility_problems: [SystemRuntimeCompatibilityProblem],
+    /// Records and directories that the integration skipped or used despite a
+    /// problem.
+    diagnostics: [SystemRuntimeDiagnostic],
+    /// Recent changes of the states of the device and of its checks, newest
+    /// first.
+    ///
+    /// The integration compares each evaluation with the previous one and
+    /// keeps at most 20 changes. While a check is pending during boot grace,
+    /// its last state and time of change carry forward until it stops pending.
+    changes?: [SystemRuntimeHealthChange],
+}
+
+/// Health of the device.
+///
+/// With a configured health node, the device has the answers of that node.
+/// Without one, the device combines the answers of the root nodes, the nodes
+/// that are not an input of another node: it is usable if all roots are
+/// usable, and healthy if all roots are healthy. If the configured node does
+/// not exist or there are no root nodes, both answers are `unknown`.
+#[unstable(feature = "system_runtime")]
+record SystemRuntimeDeviceHealth {
+    /// ID of the configured health node that represents the device.
+    node?: string,
+    /// Whether the device meets its minimum criteria.
+    usable: SystemRuntimeAnswer,
+    /// Whether the device meets its desired criteria.
+    healthy: SystemRuntimeAnswer,
+    /// Time since which the device has its current state, as far as the
+    /// reports show.
+    ///
+    /// Absent if the state has not changed since the first report.
+    ///
+    /// During boot grace, a pending device shows Unknown and retains the time
+    /// of its previous state.
+    since?: Timestamp,
+    /// Last state known before waiting for evidence during boot grace.
+    ///
+    /// Only present during boot grace if there was an earlier state to carry.
+    state_before_pending?: SystemRuntimeHealthState,
+    /// IDs of the nodes that need attention, most severe first.
+    ///
+    /// These are the nodes that are not healthy on their own account: checks
+    /// that are not healthy and aggregate nodes with a problem, such as a
+    /// cycle. Inputs of aggregate nodes that do not exist need attention as
+    /// well, although the report has no entry for them.
+    issues: [string],
+}
+
+/// Summary of the answers of a node or of the device.
+#[unstable(feature = "system_runtime")]
+#[json(tagged = externally, rename_all = "lowercase")]
+#[rust(derive(PartialEq, Eq))]
+variant SystemRuntimeHealthState {
+    /// The desired criteria are met.
+    Healthy,
+    /// The minimum criteria are met, but not all desired criteria are known to
+    /// be met.
+    Degraded,
+    /// The minimum criteria are not met.
+    Unhealthy,
+    /// It is unknown whether the minimum criteria are met.
+    Unknown,
+    /// State that a later version defines.
+    #[json(fallback)]
+    Other: string,
+}
+
+/// A change of the state of the device or of a check.
+#[unstable(feature = "system_runtime")]
+record SystemRuntimeHealthChange {
+    /// Time of the report that first showed the new state.
+    at: Timestamp,
+    /// ID of the check, or absent for the device.
+    node?: string,
+    /// Human-readable name of the check.
+    label?: string,
+    /// New state.
+    state: SystemRuntimeHealthState,
+    /// Previous state, skipping evaluations when the check or device was
+    /// pending. Absent for a check with no earlier state.
+    previous?: SystemRuntimeHealthState,
+}
+
+/// Answer to whether criteria are met.
+///
+/// The answers are complete: later versions of the contract add no answers.
+#[unstable(feature = "system_runtime")]
+#[json(tagged = externally, rename_all = "lowercase")]
+variant SystemRuntimeAnswer {
+    /// The criteria are met.
+    Yes,
+    /// The criteria are not met.
+    No,
+    /// The available evidence does not determine whether the criteria are met.
+    Unknown,
+}
+
+/// A health node and its result.
+///
+/// A node is a check or a function of the device. It is usable if it meets
+/// its minimum criteria and healthy if it meets its desired criteria.
+#[unstable(feature = "system_runtime")]
+record SystemRuntimeHealthNode {
+    /// ID of the node.
+    id: string,
+    /// Human-readable name of the node.
+    label?: string,
+    /// Owner of the node, such as the system image or an app.
+    owner?: string,
+    /// IDs of the components that the node concerns.
+    components?: [string],
+    /// How the node's answers are determined.
+    rule: SystemRuntimeHealthRule,
+    /// Whether the node meets its minimum criteria.
+    usable: SystemRuntimeAnswer,
+    /// Whether the node meets its desired criteria.
+    healthy: SystemRuntimeAnswer,
+    /// Inputs of an aggregate node, including the nodes that attach to it.
+    inputs?: [SystemRuntimeHealthInput],
+    /// Problem that kept the node's evidence or rule from determining its
+    /// answers.
+    problem?: SystemRuntimeHealthProblem,
+    /// Explanation of the evidence, such as the output of a check.
+    ///
+    /// The integration shortens messages to 1024 characters and an ellipsis.
+    message?: string,
+    /// Estimated time at which the evidence was observed.
+    ///
+    /// Present for observed and threshold nodes whose evidence is fresh and
+    /// has an estimated wall-clock time.
+    observed_at?: Timestamp,
+    /// Measured value of a threshold node's metric, in the metric's unit.
+    ///
+    /// Present if the measurement is fresh.
+    value?: f64,
+    /// Time since which the node has its current state, as far as the reports
+    /// show.
+    ///
+    /// Absent if the state has not changed since the first report that
+    /// contained the node.
+    ///
+    /// During boot grace, a pending node shows Unknown and retains the time
+    /// of its previous state.
+    since?: Timestamp,
+    /// Last state known before waiting for evidence during boot grace.
+    ///
+    /// Only present during boot grace if there was an earlier state to carry.
+    state_before_pending?: SystemRuntimeHealthState,
+}
+
+/// How a node's answers are determined.
+#[unstable(feature = "system_runtime")]
+#[json(tag = "type", rename_all = "kebab-case")]
+variant SystemRuntimeHealthRule {
+    /// The node takes its answers from the result of a check.
+    Observed,
+    /// The node compares a measured value with ranges.
+    Threshold: SystemRuntimeThresholdRule,
+    /// The node derives its answers from other nodes.
+    Aggregate: SystemRuntimeAggregationRule,
+    /// Rule that a later version defines.
+    #[json(fallback)]
+    Other: json,
+}
+
+/// Ranges that a threshold node compares a metric's value with.
+#[unstable(feature = "system_runtime")]
+record SystemRuntimeThresholdRule {
+    /// ID of the metric.
+    metric: string,
+    /// Human-readable name of the metric.
+    metric_label?: string,
+    /// Unit of the metric as a UCUM code, such as `Cel` or `By`.
+    unit?: string,
+    /// Range in which the node is healthy.
+    healthy: SystemRuntimeMetricRange,
+    /// Range in which the node is usable.
+    usable: SystemRuntimeMetricRange,
+}
+
+/// A range of values; a missing bound leaves the range unbounded on that side.
+#[unstable(feature = "system_runtime")]
+record SystemRuntimeMetricRange {
+    /// Lower bound.
+    lower?: SystemRuntimeMetricBound,
+    /// Upper bound.
+    upper?: SystemRuntimeMetricBound,
+}
+
+/// One bound of a range.
+#[unstable(feature = "system_runtime")]
+record SystemRuntimeMetricBound {
+    /// Value of the bound.
+    value: f64,
+    /// Whether the bound itself belongs to the range.
+    inclusive: bool,
+}
+
+/// Counts that the inputs of an aggregate node need to meet.
+#[unstable(feature = "system_runtime")]
+record SystemRuntimeAggregationRule {
+    /// Number of counted inputs that need to be usable.
+    min_usable: u64,
+    /// Number of counted inputs that need to be healthy.
+    min_healthy: u64,
+}
+
+/// One input of an aggregate node.
+#[unstable(feature = "system_runtime")]
+record SystemRuntimeHealthInput {
+    /// ID of the input node.
+    node: string,
+    /// How the input affects the aggregate node's answers.
+    mode: SystemRuntimeInputMode,
+}
+
+/// How an input affects the answers of an aggregate node.
+#[unstable(feature = "system_runtime")]
+#[json(tagged = externally, rename_all = "lowercase")]
+variant SystemRuntimeInputMode {
+    /// The input counts toward the numbers of usable and healthy inputs.
+    Counted,
+    /// The node is only usable and healthy if the input is.
+    Mandatory,
+    /// The node is only healthy if the input is healthy.
+    Optional,
+    /// Mode that a later version defines.
+    #[json(fallback)]
+    Other: string,
+}
+
+/// Problem that kept a node's evidence or rule from determining its answers.
+#[unstable(feature = "system_runtime")]
+#[json(tagged = externally, rename_all = "kebab-case")]
+variant SystemRuntimeHealthProblem {
+    /// The evidence or the metric does not exist.
+    Missing,
+    /// The check is waiting for its first result of this boot within its grace period.
+    Pending,
+    /// The evidence belongs to an earlier boot.
+    OtherBoot,
+    /// The evidence has another owner than the node or metric.
+    OwnerMismatch,
+    /// The evidence comes from another instance or configuration than the
+    /// node expects.
+    TagMismatch,
+    /// The evidence was observed after the evaluation.
+    Future,
+    /// The evidence is too old.
+    Expired,
+    /// Records contradict each other, such as two nodes with the same ID.
+    Conflict,
+    /// The node is an input of itself.
+    Cycle,
+    /// The node uses a feature that the integration does not support.
+    Unsupported,
+    /// Problem that a later version defines.
+    #[json(fallback)]
+    Other: string,
+}
+
+/// A component of the device, such as its system image, an app, or a runtime.
+#[unstable(feature = "system_runtime")]
+record SystemRuntimeComponent {
+    /// ID of the component.
+    id: string,
+    /// Human-readable name of the component.
+    label?: string,
+    /// Owner of the component, which updates replace as a whole.
+    owner?: string,
+    /// Version of the component.
+    version?: string,
+    /// Capabilities that the component provides.
+    provides?: [SystemRuntimeCapability],
+    /// Requirements that each need to match a capability.
+    requires?: [SystemRuntimeCapabilitySelector],
+    /// Selectors that must not match any capability.
+    conflicts?: [SystemRuntimeCapabilitySelector],
+    /// IDs of the resources that the component claims.
+    claims?: [string],
+}
+
+/// A fact that a component provides.
+#[unstable(feature = "system_runtime")]
+record SystemRuntimeCapability {
+    /// ID of the capability.
+    id: string,
+    /// Version of what is present.
+    version?: string,
+    /// Exact property.
+    value?: string,
+}
+
+/// A selector over capabilities.
+#[unstable(feature = "system_runtime")]
+record SystemRuntimeCapabilitySelector {
+    /// ID of the capability.
+    id: string,
+    /// Version requirement, such as `>=2.20,<3`.
+    version?: string,
+    /// Exact value.
+    value?: string,
+}
+
+/// A violated constraint between components.
+#[unstable(feature = "system_runtime")]
+#[json(tag = "problem", rename_all = "kebab-case")]
+variant SystemRuntimeCompatibilityProblem {
+    /// More than one component uses an ID.
+    DuplicateComponent: SystemRuntimeDuplicateComponent,
+    /// More than one component claims a resource.
+    DuplicateClaim: SystemRuntimeDuplicateClaim,
+    /// A requirement matches no capability.
+    UnsatisfiedRequirement: SystemRuntimeUnmetRequirement,
+    /// A conflict matches a capability.
+    Conflict: SystemRuntimeConflict,
+    /// Problem that a later version defines.
+    #[json(fallback)]
+    Other: json,
+}
+
+/// A component ID that more than one component uses.
+#[unstable(feature = "system_runtime")]
+record SystemRuntimeDuplicateComponent {
+    /// ID of the components.
+    id: string,
+}
+
+/// A resource that more than one component claims.
+#[unstable(feature = "system_runtime")]
+record SystemRuntimeDuplicateClaim {
+    /// ID of the resource.
+    id: string,
+    /// IDs of the claiming components.
+    components: [string],
+}
+
+/// A requirement that matches no capability.
+#[unstable(feature = "system_runtime")]
+record SystemRuntimeUnmetRequirement {
+    /// ID of the requiring component.
+    component: string,
+    /// The requirement.
+    selector: SystemRuntimeCapabilitySelector,
+}
+
+/// A conflict that matches a capability.
+#[unstable(feature = "system_runtime")]
+record SystemRuntimeConflict {
+    /// ID of the component declaring the conflict.
+    component: string,
+    /// The conflict.
+    selector: SystemRuntimeCapabilitySelector,
+    /// ID of the component providing the capability.
+    provider: string,
+    /// The matching capability.
+    capability: SystemRuntimeCapability,
+}
+
+/// A record, directory configuration, or directory that the integration
+/// skipped or used despite a problem.
+#[unstable(feature = "system_runtime")]
+record SystemRuntimeDiagnostic {
+    /// Whether the results may not reflect the records concerned.
+    severity: SystemRuntimeDiagnosticSeverity,
+    /// Kind of the records concerned.
+    kind: SystemRuntimeRecordKind,
+    /// Description of the problem.
+    message: string,
+    /// Path of the file or directory concerned.
+    path?: string,
+}
+
+/// Effect of a diagnostic on the results.
+#[unstable(feature = "system_runtime")]
+#[json(tagged = externally, rename_all = "lowercase")]
+variant SystemRuntimeDiagnosticSeverity {
+    /// The results may not reflect the records concerned, for example,
+    /// because the integration skipped them.
+    Error,
+    /// The results account for the problem.
+    Warning,
+    /// Severity that a later version defines, which readers treat as an error.
+    #[json(fallback)]
+    Other: string,
+}
+
+/// Kind of the records that a diagnostic concerns.
+#[unstable(feature = "system_runtime")]
+#[json(tagged = externally, rename_all = "kebab-case")]
+variant SystemRuntimeRecordKind {
+    /// Component declarations.
+    ComponentDeclaration,
+    /// Health nodes.
+    HealthNode,
+    /// Results of checks.
+    HealthStatus,
+    /// Metric definitions.
+    MetricDefinition,
+    /// Measurements of metrics.
+    MetricSample,
+    /// Directory configurations, which add directories of records.
+    DirectoryConfig,
+    /// Kind that a later version defines.
+    #[json(fallback)]
+    Other: string,
+}

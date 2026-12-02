@@ -200,7 +200,7 @@
     },
     "nexigon_agent.config.IntegrationsConfig": {
       "type": "object",
-      "description": "Integrations with update systems, service managers, and the firewall of the\ndevice.\n\nAt most one system update integration may be enabled. App management, the\nsystemd integration, and the firewall integration can be enabled alongside it.",
+      "description": "Integrations with other software on the device.\n\nAt most one system update integration may be enabled. App management, the\nsystemd integration, the firewall integration, and the System Runtime\nintegration can be enabled alongside it.",
       "properties": {
         "rugix": {
           "$ref": "#/$defs/nexigon_agent.config.RugixIntegrationConfig"
@@ -213,6 +213,9 @@
         },
         "firewall": {
           "$ref": "#/$defs/nexigon_agent.config.FirewallIntegrationConfig"
+        },
+        "system-runtime": {
+          "$ref": "#/$defs/nexigon_agent.config.SystemRuntimeIntegrationConfig"
         }
       },
       "required": [],
@@ -510,6 +513,53 @@
       "required": [
         "script"
       ],
+      "unevaluatedProperties": false
+    },
+    "nexigon_agent.config.SystemRuntimeIntegrationConfig": {
+      "type": "object",
+      "description": "System Runtime integration.\n\nThe agent reads the records of the System Runtime Specification on the\ndevice, checks the compatibility of the components, and evaluates the\ndevice's health. It reports the results in\n`dev.nexigon.system-runtime.report` and the health of the device in\n`dev.nexigon.system.health`. Only available on Linux.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "health-node": {
+          "type": "string"
+        },
+        "root": {
+          "$ref": "#/$defs/nexigon_agent.config.PathBuf"
+        },
+        "evaluation-interval-secs": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "pattern": "^[0-9]+$"
+        },
+        "default-boot-grace-secs": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "pattern": "^[0-9]+$"
+        },
+        "refresh-interval-secs": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "pattern": "^[0-9]+$"
+        },
+        "agent-records": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
       "unevaluatedProperties": false
     },
     "nexigon_agent.config.SystemdIntegrationConfig": {

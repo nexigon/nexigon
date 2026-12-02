@@ -39,6 +39,36 @@
 - Add `nexigon-agent firewall restore`, which applies the rules that the Agent
   applied last, or the initial rules. Run it from a boot service before the
   network is configured.
+- Add the System Runtime integration, enabled with
+  `[integrations.system-runtime]` on Linux. The Agent reads the records of the
+  System Runtime Specification on the device, checks the compatibility of the
+  components, evaluates the health checks, and reports the results in
+  `dev.nexigon.system-runtime.report` and the health of the device in
+  `dev.nexigon.system.health`. The Agent tries to publish when results change,
+  after 30 minutes by default for unchanged reports, and when the
+  `nexigon.system-runtime.refresh` command runs. Set `refresh-interval-secs`
+  to change the interval.
+  `health-node` names the health check that represents the device. The Agent
+  also publishes its own component `nexigon.agent` and the health check
+  `nexigon.agent.hub`, which is healthy while it is connected to Nexigon Hub.
+  The report records since when the device and its checks have their states and
+  their recent changes. The Agent attempts each batch of up to 20 changes once
+  as device events in the `system-runtime` category, with optional `node` and
+  `previous` attributes. Warnings and errors can appear in **Recent Alerts**.
+- Mark checks awaiting their first result of the current boot as pending for
+  120 seconds by default.
+  Configure the default with `default-boot-grace-secs` (0 disables it).
+  Pending checks and unknown devices whose issues are all pending checks keep
+  their history and `since` timestamps. When they stop pending, the Agent records
+  changes against their previous state.
+
+### SDK
+
+- Add `unknown` and a fallback for later statuses to the health statuses of
+  `dev.nexigon.system.health`, and add `unknown` to the combined status of
+  devices.
+- Add `since` and `issues` to `dev.nexigon.system.health`, and the unstable
+  `health_issue` condition to device filters.
 
 ## 0.7.0 (2026-11-22)
 

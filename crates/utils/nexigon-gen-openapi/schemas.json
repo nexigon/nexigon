@@ -1192,6 +1192,9 @@
       },
       "profile": {
         "$ref": "#/components/schemas/nexigon_api.profiles.DeviceProfileId"
+      },
+      "healthIssue": {
+        "type": "string"
       }
     },
     "required": [],
@@ -1926,6 +1929,7 @@
       "healthy",
       "warning",
       "error",
+      "unknown",
       "offline"
     ],
     "description": "Combined device status (connection + health)."
@@ -7461,10 +7465,19 @@
   },
   "nexigon_api.properties.DeviceHealth": {
     "type": "object",
-    "description": "Device health information (`dev.nexigon.system.health`).",
+    "description": "Device health information (`dev.nexigon.system.health`).\n\nUsers and software on the device set the property. With the System Runtime\nintegration enabled, Nexigon Agent sets it from the health of the device's\nhealth graph.",
     "properties": {
       "status": {
         "$ref": "#/components/schemas/nexigon_api.properties.DeviceHealthStatus"
+      },
+      "since": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      },
+      "issues": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.properties.DeviceHealthIssue"
+        }
       }
     },
     "required": [
@@ -7472,13 +7485,44 @@
     ],
     "unevaluatedProperties": false
   },
-  "nexigon_api.properties.DeviceHealthStatus": {
-    "enum": [
-      "healthy",
-      "degraded",
-      "error"
+  "nexigon_api.properties.DeviceHealthIssue": {
+    "type": "object",
+    "description": "A check of a device that needs attention.",
+    "properties": {
+      "check": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      },
+      "status": {
+        "$ref": "#/components/schemas/nexigon_api.properties.DeviceHealthStatus"
+      },
+      "since": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      }
+    },
+    "required": [
+      "check",
+      "status"
     ],
-    "description": "Device health status."
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.properties.DeviceHealthStatus": {
+    "description": "Device health status.\n\nReaders treat statuses that they do not know as `unknown`.",
+    "anyOf": [
+      {
+        "enum": [
+          "healthy",
+          "degraded",
+          "error",
+          "unknown"
+        ]
+      },
+      {
+        "type": "string"
+      }
+    ]
   },
   "nexigon_api.properties.DiskInfo": {
     "type": "object",
@@ -11333,6 +11377,753 @@
     },
     "required": [
       "apps"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.system_runtime.SystemRuntimeAggregationRule": {
+    "type": "object",
+    "description": "**Unstable (feature `system_runtime`).**\n\nCounts that the inputs of an aggregate node need to meet.",
+    "properties": {
+      "minUsable": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "pattern": "^[0-9]+$"
+      },
+      "minHealthy": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "pattern": "^[0-9]+$"
+      }
+    },
+    "required": [
+      "minUsable",
+      "minHealthy"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.system_runtime.SystemRuntimeAnswer": {
+    "enum": [
+      "yes",
+      "no",
+      "unknown"
+    ],
+    "description": "**Unstable (feature `system_runtime`).**\n\nAnswer to whether criteria are met.\n\nThe answers are complete: later versions of the contract add no answers."
+  },
+  "nexigon_api.system_runtime.SystemRuntimeCapability": {
+    "type": "object",
+    "description": "**Unstable (feature `system_runtime`).**\n\nA fact that a component provides.",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "version": {
+        "type": "string"
+      },
+      "value": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.system_runtime.SystemRuntimeCapabilitySelector": {
+    "type": "object",
+    "description": "**Unstable (feature `system_runtime`).**\n\nA selector over capabilities.",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "version": {
+        "type": "string"
+      },
+      "value": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.system_runtime.SystemRuntimeCompatibilityProblem": {
+    "description": "**Unstable (feature `system_runtime`).**\n\nA violated constraint between components.",
+    "anyOf": [
+      {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "problem": {
+                "const": "duplicate-component"
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "problem",
+              "id"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "problem": {
+                "const": "duplicate-claim"
+              },
+              "id": {
+                "type": "string"
+              },
+              "components": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "problem",
+              "id",
+              "components"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "problem": {
+                "const": "unsatisfied-requirement"
+              },
+              "component": {
+                "type": "string"
+              },
+              "selector": {
+                "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeCapabilitySelector"
+              }
+            },
+            "required": [
+              "problem",
+              "component",
+              "selector"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "problem": {
+                "const": "conflict"
+              },
+              "component": {
+                "type": "string"
+              },
+              "selector": {
+                "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeCapabilitySelector"
+              },
+              "provider": {
+                "type": "string"
+              },
+              "capability": {
+                "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeCapability"
+              }
+            },
+            "required": [
+              "problem",
+              "component",
+              "selector",
+              "provider",
+              "capability"
+            ]
+          }
+        ]
+      },
+      {}
+    ]
+  },
+  "nexigon_api.system_runtime.SystemRuntimeComponent": {
+    "type": "object",
+    "description": "**Unstable (feature `system_runtime`).**\n\nA component of the device, such as its system image, an app, or a runtime.",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      },
+      "owner": {
+        "type": "string"
+      },
+      "version": {
+        "type": "string"
+      },
+      "provides": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeCapability"
+        }
+      },
+      "requires": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeCapabilitySelector"
+        }
+      },
+      "conflicts": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeCapabilitySelector"
+        }
+      },
+      "claims": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.system_runtime.SystemRuntimeConflict": {
+    "type": "object",
+    "description": "**Unstable (feature `system_runtime`).**\n\nA conflict that matches a capability.",
+    "properties": {
+      "component": {
+        "type": "string"
+      },
+      "selector": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeCapabilitySelector"
+      },
+      "provider": {
+        "type": "string"
+      },
+      "capability": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeCapability"
+      }
+    },
+    "required": [
+      "component",
+      "selector",
+      "provider",
+      "capability"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.system_runtime.SystemRuntimeDeviceHealth": {
+    "type": "object",
+    "description": "**Unstable (feature `system_runtime`).**\n\nHealth of the device.\n\nWith a configured health node, the device has the answers of that node.\nWithout one, the device combines the answers of the root nodes, the nodes\nthat are not an input of another node: it is usable if all roots are\nusable, and healthy if all roots are healthy. If the configured node does\nnot exist or there are no root nodes, both answers are `unknown`.",
+    "properties": {
+      "node": {
+        "type": "string"
+      },
+      "usable": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeAnswer"
+      },
+      "healthy": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeAnswer"
+      },
+      "since": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      },
+      "stateBeforePending": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeHealthState"
+      },
+      "issues": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "usable",
+      "healthy",
+      "issues"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.system_runtime.SystemRuntimeDiagnostic": {
+    "type": "object",
+    "description": "**Unstable (feature `system_runtime`).**\n\nA record, directory configuration, or directory that the integration\nskipped or used despite a problem.",
+    "properties": {
+      "severity": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeDiagnosticSeverity"
+      },
+      "kind": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeRecordKind"
+      },
+      "message": {
+        "type": "string"
+      },
+      "path": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "severity",
+      "kind",
+      "message"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.system_runtime.SystemRuntimeDiagnosticSeverity": {
+    "description": "**Unstable (feature `system_runtime`).**\n\nEffect of a diagnostic on the results.",
+    "anyOf": [
+      {
+        "enum": [
+          "error",
+          "warning"
+        ]
+      },
+      {
+        "type": "string"
+      }
+    ]
+  },
+  "nexigon_api.system_runtime.SystemRuntimeDuplicateClaim": {
+    "type": "object",
+    "description": "**Unstable (feature `system_runtime`).**\n\nA resource that more than one component claims.",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "components": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "id",
+      "components"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.system_runtime.SystemRuntimeDuplicateComponent": {
+    "type": "object",
+    "description": "**Unstable (feature `system_runtime`).**\n\nA component ID that more than one component uses.",
+    "properties": {
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.system_runtime.SystemRuntimeHealthChange": {
+    "type": "object",
+    "description": "**Unstable (feature `system_runtime`).**\n\nA change of the state of the device or of a check.",
+    "properties": {
+      "at": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      },
+      "node": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      },
+      "state": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeHealthState"
+      },
+      "previous": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeHealthState"
+      }
+    },
+    "required": [
+      "at",
+      "state"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.system_runtime.SystemRuntimeHealthInput": {
+    "type": "object",
+    "description": "**Unstable (feature `system_runtime`).**\n\nOne input of an aggregate node.",
+    "properties": {
+      "node": {
+        "type": "string"
+      },
+      "mode": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeInputMode"
+      }
+    },
+    "required": [
+      "node",
+      "mode"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.system_runtime.SystemRuntimeHealthNode": {
+    "type": "object",
+    "description": "**Unstable (feature `system_runtime`).**\n\nA health node and its result.\n\nA node is a check or a function of the device. It is usable if it meets\nits minimum criteria and healthy if it meets its desired criteria.",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      },
+      "owner": {
+        "type": "string"
+      },
+      "components": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "rule": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeHealthRule"
+      },
+      "usable": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeAnswer"
+      },
+      "healthy": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeAnswer"
+      },
+      "inputs": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeHealthInput"
+        }
+      },
+      "problem": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeHealthProblem"
+      },
+      "message": {
+        "type": "string"
+      },
+      "observedAt": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      },
+      "value": {
+        "type": [
+          "number",
+          "string"
+        ],
+        "pattern": "^(NaN|[+-]?Infinity)$"
+      },
+      "since": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      },
+      "stateBeforePending": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeHealthState"
+      }
+    },
+    "required": [
+      "id",
+      "rule",
+      "usable",
+      "healthy"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.system_runtime.SystemRuntimeHealthProblem": {
+    "description": "**Unstable (feature `system_runtime`).**\n\nProblem that kept a node's evidence or rule from determining its answers.",
+    "anyOf": [
+      {
+        "enum": [
+          "missing",
+          "pending",
+          "other-boot",
+          "owner-mismatch",
+          "tag-mismatch",
+          "future",
+          "expired",
+          "conflict",
+          "cycle",
+          "unsupported"
+        ]
+      },
+      {
+        "type": "string"
+      }
+    ]
+  },
+  "nexigon_api.system_runtime.SystemRuntimeHealthRule": {
+    "description": "**Unstable (feature `system_runtime`).**\n\nHow a node's answers are determined.",
+    "anyOf": [
+      {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "observed"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "threshold"
+              },
+              "metric": {
+                "type": "string"
+              },
+              "metricLabel": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              },
+              "healthy": {
+                "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeMetricRange"
+              },
+              "usable": {
+                "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeMetricRange"
+              }
+            },
+            "required": [
+              "type",
+              "metric",
+              "healthy",
+              "usable"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "aggregate"
+              },
+              "minUsable": {
+                "type": [
+                  "integer",
+                  "string"
+                ],
+                "format": "uint64",
+                "minimum": 0,
+                "pattern": "^[0-9]+$"
+              },
+              "minHealthy": {
+                "type": [
+                  "integer",
+                  "string"
+                ],
+                "format": "uint64",
+                "minimum": 0,
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "required": [
+              "type",
+              "minUsable",
+              "minHealthy"
+            ]
+          }
+        ]
+      },
+      {}
+    ]
+  },
+  "nexigon_api.system_runtime.SystemRuntimeHealthState": {
+    "description": "**Unstable (feature `system_runtime`).**\n\nSummary of the answers of a node or of the device.",
+    "anyOf": [
+      {
+        "enum": [
+          "healthy",
+          "degraded",
+          "unhealthy",
+          "unknown"
+        ]
+      },
+      {
+        "type": "string"
+      }
+    ]
+  },
+  "nexigon_api.system_runtime.SystemRuntimeInputMode": {
+    "description": "**Unstable (feature `system_runtime`).**\n\nHow an input affects the answers of an aggregate node.",
+    "anyOf": [
+      {
+        "enum": [
+          "counted",
+          "mandatory",
+          "optional"
+        ]
+      },
+      {
+        "type": "string"
+      }
+    ]
+  },
+  "nexigon_api.system_runtime.SystemRuntimeMetricBound": {
+    "type": "object",
+    "description": "**Unstable (feature `system_runtime`).**\n\nOne bound of a range.",
+    "properties": {
+      "value": {
+        "type": [
+          "number",
+          "string"
+        ],
+        "pattern": "^(NaN|[+-]?Infinity)$"
+      },
+      "inclusive": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "value",
+      "inclusive"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.system_runtime.SystemRuntimeMetricRange": {
+    "type": "object",
+    "description": "**Unstable (feature `system_runtime`).**\n\nA range of values; a missing bound leaves the range unbounded on that side.",
+    "properties": {
+      "lower": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeMetricBound"
+      },
+      "upper": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeMetricBound"
+      }
+    },
+    "required": [],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.system_runtime.SystemRuntimeRecordKind": {
+    "description": "**Unstable (feature `system_runtime`).**\n\nKind of the records that a diagnostic concerns.",
+    "anyOf": [
+      {
+        "enum": [
+          "component-declaration",
+          "health-node",
+          "health-status",
+          "metric-definition",
+          "metric-sample",
+          "directory-config"
+        ]
+      },
+      {
+        "type": "string"
+      }
+    ]
+  },
+  "nexigon_api.system_runtime.SystemRuntimeReport": {
+    "type": "object",
+    "description": "**Unstable (feature `system_runtime`).**\n\nSystem Runtime report (`dev.nexigon.system-runtime.report`).\n\nComponents and health of a device, published by the System Runtime\nintegration of Nexigon Agent. The integration reads the records of the\ndevice, checks the compatibility of its components, and evaluates its\nhealth. It publishes the report when the results change and periodically,\nso that measured values and observation times can be older than the report.\n\nThe report follows version 1.0 of the specification, which is a draft. The\ncontract evolves compatibly within a format version: later versions only\nadd optional fields and cases. Readers ignore fields that they do not know\nand treat unknown cases as unknown. Readers do not interpret a report with a\nformat version that they do not support.",
+    "properties": {
+      "formatVersion": {
+        "type": "integer",
+        "format": "uint32",
+        "maximum": 4294967295,
+        "minimum": 0
+      },
+      "specVersion": {
+        "type": "string"
+      },
+      "evaluatedAt": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      },
+      "device": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeDeviceHealth"
+      },
+      "healthNodes": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeHealthNode"
+        }
+      },
+      "components": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeComponent"
+        }
+      },
+      "consistent": {
+        "type": "boolean"
+      },
+      "compatibilityProblems": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeCompatibilityProblem"
+        }
+      },
+      "diagnostics": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeDiagnostic"
+        }
+      },
+      "changes": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeHealthChange"
+        }
+      }
+    },
+    "required": [
+      "specVersion",
+      "evaluatedAt",
+      "device",
+      "healthNodes",
+      "components",
+      "consistent",
+      "compatibilityProblems",
+      "diagnostics"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.system_runtime.SystemRuntimeThresholdRule": {
+    "type": "object",
+    "description": "**Unstable (feature `system_runtime`).**\n\nRanges that a threshold node compares a metric's value with.",
+    "properties": {
+      "metric": {
+        "type": "string"
+      },
+      "metricLabel": {
+        "type": "string"
+      },
+      "unit": {
+        "type": "string"
+      },
+      "healthy": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeMetricRange"
+      },
+      "usable": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeMetricRange"
+      }
+    },
+    "required": [
+      "metric",
+      "healthy",
+      "usable"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.system_runtime.SystemRuntimeUnmetRequirement": {
+    "type": "object",
+    "description": "**Unstable (feature `system_runtime`).**\n\nA requirement that matches no capability.",
+    "properties": {
+      "component": {
+        "type": "string"
+      },
+      "selector": {
+        "$ref": "#/components/schemas/nexigon_api.system_runtime.SystemRuntimeCapabilitySelector"
+      }
+    },
+    "required": [
+      "component",
+      "selector"
     ],
     "unevaluatedProperties": false
   },

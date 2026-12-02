@@ -89,6 +89,42 @@ impl HubLink {
         self.connected_after(0).await;
     }
 
+    /// State of the connection to Nexigon Hub.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "used by the System Runtime integration")
+    )]
+    pub(crate) fn connection_state(&self) -> HubConnectionState {
+        let state = self.state.borrow();
+        match &state.connection {
+            LinkConnection::Connected { since, .. } => {
+                HubConnectionState::Connected { since: *since }
+            }
+            LinkConnection::Disconnected(disconnected)
+                if state.sessions == 0 && disconnected.failed_attempts == 0 =>
+            {
+                HubConnectionState::Connecting
+            }
+            LinkConnection::Disconnected(disconnected) => HubConnectionState::Disconnected {
+                since: disconnected.since,
+                last_error: disconnected.last_error.clone(),
+            },
+        }
+    }
+
+    /// Wait until the state of the link changes after the last call.
+    ///
+    /// Never completes once the agent has stopped.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "used by the System Runtime integration")
+    )]
+    pub(crate) async fn changed(&mut self) {
+        if self.state.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+
     /// Status of the agent for the local API.
     #[cfg_attr(not(unix), expect(dead_code, reason = "used by the Unix local API"))]
     pub(crate) fn status(&self) -> AgentStatus {
@@ -116,6 +152,24 @@ impl HubLink {
             LinkConnection::Disconnected(_) => None,
         }
     }
+}
+
+/// State of the connection to Nexigon Hub.
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(dead_code, reason = "used by the System Runtime integration")
+)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HubConnectionState {
+    /// The agent has not yet completed its first connection attempt.
+    Connecting,
+    /// The agent is connected.
+    Connected { since: Timestamp },
+    /// The agent is disconnected, with the reason of the last failure.
+    Disconnected {
+        since: Timestamp,
+        last_error: Option<String>,
+    },
 }
 
 /// Side of the link through which the agent publishes the connection state.

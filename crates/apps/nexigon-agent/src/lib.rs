@@ -29,6 +29,11 @@
 //! With the firewall integration enabled, the agent reports the firewalls of the device
 //! in `dev.nexigon.firewall.status`. When it manages the firewall, it filters incoming
 //! connections according to `dev.nexigon.firewall.config`; see [`firewall`].
+//!
+//! With the System Runtime integration enabled, the agent evaluates the records
+//! of the System Runtime Specification on the device and reports the device's
+//! components and health in `dev.nexigon.system-runtime.report` and
+//! `dev.nexigon.system.health`.
 
 use std::future::Future;
 use std::io::ErrorKind;
@@ -75,6 +80,8 @@ mod reconnect;
 mod rugix_apps;
 mod signer;
 pub mod system_info;
+#[cfg(target_os = "linux")]
+mod system_runtime;
 pub mod system_updates;
 mod systemd;
 #[cfg(target_os = "linux")]

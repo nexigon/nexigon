@@ -67,7 +67,7 @@ record Config {
     local_api?: LocalApiConfig,
     /// Pairing-key provisioning configuration.
     provisioning?: ProvisioningConfig,
-    /// Integrations with update systems and the firewall of the device.
+    /// Integrations with other software on the device.
     integrations?: IntegrationsConfig,
 }
 
@@ -86,11 +86,11 @@ record SignerConfig {
     timeout_secs?: u64,
 }
 
-/// Integrations with update systems, service managers, and the firewall of the
-/// device.
+/// Integrations with other software on the device.
 ///
 /// At most one system update integration may be enabled. App management, the
-/// systemd integration, and the firewall integration can be enabled alongside it.
+/// systemd integration, the firewall integration, and the System Runtime
+/// integration can be enabled alongside it.
 #[json(rename_all = "kebab-case")]
 record IntegrationsConfig {
     /// Rugix integration.
@@ -101,6 +101,8 @@ record IntegrationsConfig {
     systemd?: SystemdIntegrationConfig,
     /// Firewall integration.
     firewall?: FirewallIntegrationConfig,
+    /// System Runtime integration.
+    system_runtime?: SystemRuntimeIntegrationConfig,
 }
 
 /// systemd integration.
@@ -167,6 +169,56 @@ record FirewallIntegrationConfig {
     check_interval_secs?: u64,
     /// Maximum random delay of scheduled checks in seconds (defaults to 300).
     check_jitter_secs?: u64,
+}
+
+/// System Runtime integration.
+///
+/// The agent reads the records of the System Runtime Specification on the
+/// device, checks the compatibility of the components, and evaluates the
+/// device's health. It reports the results in
+/// `dev.nexigon.system-runtime.report` and the health of the device in
+/// `dev.nexigon.system.health`. Only available on Linux.
+#[json(rename_all = "kebab-case")]
+record SystemRuntimeIntegrationConfig {
+    /// Whether the integration is enabled (defaults to false).
+    enabled?: bool,
+    /// ID of the health node that represents the device.
+    ///
+    /// Without it, the health of the device combines the root nodes, the nodes
+    /// that are not an input of another node.
+    health_node?: string,
+    /// Directory below which the agent reads and writes records (defaults to
+    /// `/`).
+    ///
+    /// Set it if the agent runs in a container with the device's root
+    /// filesystem mounted elsewhere.
+    root?: PathBuf,
+    /// Seconds between evaluations (defaults to 15).
+    ///
+    /// The agent publishes the report after an evaluation whose results
+    /// differ from the published ones.
+    ///
+    /// Must be at least 1.
+    evaluation_interval_secs?: u64,
+    /// Default seconds after boot to wait for results from checks (defaults to 120).
+    ///
+    /// Applies to observed and threshold nodes that omit `bootGraceMs`.
+    /// Set to 0 to disable the default grace period.
+    default_boot_grace_secs?: u64,
+    /// Seconds after which the agent tries to refresh an unchanged report
+    /// (defaults to 1800).
+    ///
+    /// The periodic report updates measured values and observation times.
+    ///
+    /// Must be at least 1.
+    refresh_interval_secs?: u64,
+    /// Whether the agent publishes its own records (defaults to true).
+    ///
+    /// The agent publishes the component `nexigon.agent` and the health node
+    /// `nexigon.agent.hub`, which is healthy while the agent is connected to
+    /// Nexigon Hub, below `run/system-runtime` in `root`. Without them, the
+    /// agent removes its records when it starts.
+    agent_records?: bool,
 }
 
 /// Rugix integration.

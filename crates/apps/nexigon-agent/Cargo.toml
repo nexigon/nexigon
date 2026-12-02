@@ -58,6 +58,9 @@ tokio = { workspace = true, features = ["test-util"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+system-runtime-spec.workspace = true
+
 [target.'cfg(unix)'.dependencies.nix]
 version = "0.29"
 features = ["dir", "fs", "term", "user", "process", "signal", "time"]
