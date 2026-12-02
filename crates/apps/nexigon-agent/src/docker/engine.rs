@@ -39,12 +39,18 @@ pub(crate) struct Engine {
 
 impl Engine {
     /// Create a client that connects to the engine's API socket.
+    #[cfg(unix)]
     pub(crate) fn new(socket: &Path) -> anyhow::Result<Self> {
         let client = reqwest::Client::builder()
             .unix_socket(socket)
             .build()
             .context("failed to create the client of the container engine")?;
         Ok(Self { client })
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) fn new(_socket: &Path) -> anyhow::Result<Self> {
+        anyhow::bail!("the Docker integration requires Unix sockets")
     }
 
     pub(crate) async fn version(&self) -> anyhow::Result<api::Version> {

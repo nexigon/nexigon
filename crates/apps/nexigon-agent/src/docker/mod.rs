@@ -1,4 +1,4 @@
-//! Management of a Docker or Podman engine.
+//! Management of a Docker or Podman engine over a Unix socket.
 //!
 //! When enabled in the agent configuration, the integration lets Nexigon Hub
 //! manage the containers, images, volumes, networks, and Compose stacks of the
@@ -270,5 +270,5 @@ fn enabled_config(config: &Config) -> Option<&DockerIntegrationConfig> {
         .as_ref()?
         .docker
         .as_ref()
-        .filter(|docker| docker.enabled == Some(true))
+        .filter(|docker| cfg!(unix) && docker.enabled == Some(true))
 }
