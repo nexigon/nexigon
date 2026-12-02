@@ -1,4 +1,4 @@
-//! Running the tools that change the device, such as Rugix Ctrl.
+//! Running the tools that change the device, such as Rugix Ctrl and Docker.
 
 use std::time::Duration;
 
@@ -32,6 +32,22 @@ async fn run_with_timeout(
     args: &[&str],
     timeout: Option<Duration>,
 ) -> anyhow::Result<String> {
+    run_configured(program, args, timeout, |_| {}).await
+}
+
+/// Run a program like [`run`], but fail after `timeout`, if any.
+///
+/// `configure` prepares the command, for example its environment and working
+/// directory.
+pub(crate) async fn run_configured(
+    program: &str,
+    args: &[&str],
+    timeout: Option<Duration>,
+    configure: impl FnOnce(&mut Command),
+) -> anyhow::Result<String> {
+    let mut command = Command::new(program);
+    command.args(args);
+    configure(&mut command);
     let args_display = args
         .iter()
         .map(|arg| {
@@ -43,7 +59,7 @@ async fn run_with_timeout(
         })
         .collect::<Vec<_>>()
         .join(" ");
-    let output = Command::new(program).args(args).kill_on_drop(true).output();
+    let output = command.kill_on_drop(true).output();
     let output = match timeout {
         Some(timeout) => tokio::time::timeout(timeout, output).await.map_err(|_| {
             anyhow::anyhow!(

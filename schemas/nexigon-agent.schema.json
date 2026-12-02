@@ -111,6 +111,60 @@
       "type": "string",
       "description": "Deployment token."
     },
+    "nexigon_agent.config.DockerEngine": {
+      "enum": [
+        "docker",
+        "podman"
+      ],
+      "description": "Container engine."
+    },
+    "nexigon_agent.config.DockerIntegrationConfig": {
+      "type": "object",
+      "description": "Docker integration, which is experimental.\n\nLets Nexigon Hub manage the containers, images, volumes, networks, and Compose\nstacks of a Docker or Podman engine through the `nexigon.docker.*` commands.\nAccess to the engine grants root privileges on the device, so the integration\nis disabled by default, and consoles in containers and Compose stacks must be\nenabled separately. With `stacks` enabled, the agent also keeps the stacks on\nthe device in the desired state of a protected `dev.nexigon.docker.config` and\nreports their status in `dev.nexigon.docker.status`.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "engine": {
+          "$ref": "#/$defs/nexigon_agent.config.DockerEngine"
+        },
+        "socket": {
+          "$ref": "#/$defs/nexigon_agent.config.PathBuf"
+        },
+        "read-only": {
+          "type": "boolean"
+        },
+        "exec": {
+          "type": "boolean"
+        },
+        "stacks": {
+          "type": "boolean"
+        },
+        "stacks-path": {
+          "$ref": "#/$defs/nexigon_agent.config.PathBuf"
+        },
+        "check-interval-secs": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "pattern": "^[0-9]+$"
+        },
+        "check-jitter-secs": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "required": [],
+      "unevaluatedProperties": false
+    },
     "nexigon_agent.config.ExportConfig": {
       "description": "Service exports. Each HTTP export permits raw TCP access to its localhost port.",
       "oneOf": [
@@ -200,7 +254,7 @@
     },
     "nexigon_agent.config.IntegrationsConfig": {
       "type": "object",
-      "description": "Integrations with other software on the device.\n\nAt most one system update integration may be enabled. App management, the\nsystemd integration, the firewall integration, and the System Runtime\nintegration can be enabled alongside it.",
+      "description": "Integrations with other software on the device.\n\nAt most one system update integration may be enabled. App management, the\nsystemd integration, the firewall integration, the System Runtime\nintegration, and the Docker integration can be enabled alongside it.",
       "properties": {
         "rugix": {
           "$ref": "#/$defs/nexigon_agent.config.RugixIntegrationConfig"
@@ -216,6 +270,9 @@
         },
         "system-runtime": {
           "$ref": "#/$defs/nexigon_agent.config.SystemRuntimeIntegrationConfig"
+        },
+        "docker": {
+          "$ref": "#/$defs/nexigon_agent.config.DockerIntegrationConfig"
         }
       },
       "required": [],

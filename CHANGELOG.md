@@ -61,6 +61,14 @@
   Pending checks and unknown devices whose issues are all pending checks keep
   their history and `since` timestamps. When they stop pending, the Agent records
   changes against their previous state.
+- Add the experimental Docker integration, enabled with `enabled = true` in
+  `[integrations.docker]`, which lets Nexigon Hub manage the containers,
+  images, volumes, networks, and Compose stacks of a Docker or Podman engine
+  through the `nexigon.docker.*` commands. Consoles in containers require
+  `exec = true` and deploying stacks `stacks = true`. `read-only = true`
+  restricts the integration to inspection. With stacks enabled, the Agent
+  keeps the stacks in a protected `dev.nexigon.docker.config` in their desired
+  state and reports their status in `dev.nexigon.docker.status`.
 
 ### SDK
 

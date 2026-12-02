@@ -1,0 +1,632 @@
+//! Nexigon integration with Docker and Podman.
+//!
+//! The Docker integration of Nexigon Agent manages containers, images, volumes,
+//! networks, and Compose stacks of a container engine on the device. Nexigon Hub
+//! invokes the `nexigon.docker.*` commands of the agent, whose inputs and outputs
+//! this schema defines. Managed stacks are declared in
+//! `dev.nexigon.docker.config`, and the agent reports their status in
+//! `dev.nexigon.docker.status`.
+//!
+//! The integration is experimental. Its commands and properties may change
+//! incompatibly in later versions.
+
+import datetime::Timestamp
+
+/// Docker configuration (`dev.nexigon.docker.config`).
+///
+/// Desired state of the Compose stacks on a device. The integration manages the
+/// stacks listed in `stacks` and leaves other stacks untouched. Removing a stack
+/// from `stacks` ends its management and leaves it in its current state. To remove
+/// a stack, set its `state` to `removed`. The agent only applies a protected
+/// value of the property.
+///
+/// The integration applies a stack when its configuration changes, retries a
+/// failed attempt, and restores a stack that drifted from its desired state, each
+/// at the next check. [`DockerStatus`] describes how the contract evolves.
+record DockerConfig {
+    /// Format version of the property.
+    ///
+    /// Defaults to 1, the format that this version of the contract defines.
+    #[validate({ 1 <= _ }, message = "Format version must be at least 1.")]
+    format_version?: u32,
+    /// Managed Compose stacks by name.
+    ///
+    /// Names consist of up to 63 lowercase letters, digits, dashes, and
+    /// underscores and start with a letter or digit, like Compose project names.
+    stacks?: [string: DockerStackConfig],
+}
+
+/// Desired state of a managed Compose stack.
+record DockerStackConfig {
+    /// Contents of the Compose file.
+    compose: string,
+    /// Variables for interpolation in the Compose file.
+    ///
+    /// The integration writes them to the `.env` file next to the Compose file.
+    env?: [string: string],
+    /// Desired state of the stack. Defaults to `running`.
+    state?: DockerStackDesiredState,
+    /// Rollout number, which defaults to 0.
+    ///
+    /// Increasing it beyond the number that the integration applied last makes
+    /// it pull the images of all services and apply the stack again, which
+    /// recreates the containers whose image changed. This updates stacks that use
+    /// tags such as `latest`.
+    rollout?: u32,
+}
+
+/// Desired state of a managed Compose stack.
+#[json(tagged = externally, rename_all = "lowercase")]
+variant DockerStackDesiredState {
+    /// The containers of the stack run.
+    Running,
+    /// The containers of the stack exist but do not run.
+    Stopped,
+    /// The containers and networks of the stack are removed. Volumes and images
+    /// remain.
+    Removed,
+    /// Desired state that a later version defines.
+    ///
+    /// An integration that does not know the state leaves the stack as it is and
+    /// reports it as failed.
+    #[json(fallback)]
+    Other: string,
+}
+
+/// Docker status (`dev.nexigon.docker.status`).
+///
+/// Actual state of the Compose stacks on a device, published by the Docker
+/// integration.
+///
+/// While the integration is experimental, later versions may change the format
+/// without incrementing its version. Readers ignore fields that they do not know
+/// and treat unknown states as unknown.
+record DockerStatus {
+    /// Format version of the property.
+    ///
+    /// Defaults to 1, the format that this version of the contract defines.
+    #[validate({ 1 <= _ }, message = "Format version must be at least 1.")]
+    format_version?: u32,
+    /// Version of the `dev.nexigon.docker.config` property that the integration
+    /// last read.
+    ///
+    /// Absent when the property does not exist.
+    config_version?: u64,
+    /// Why the integration cannot apply the configuration, if it cannot.
+    last_error?: string,
+    /// Container engine of the device.
+    engine?: DockerEngineInfo,
+    /// Managed stacks, stacks that the integration deployed, and other stacks
+    /// with containers on the device by name.
+    stacks: [string: DockerStackStatus],
+}
+
+/// Status of a Compose stack on a device.
+record DockerStackStatus {
+    /// Whether `dev.nexigon.docker.config` lists the stack.
+    managed: bool,
+    /// Result of applying the configuration of a managed stack.
+    state?: DockerStackState,
+    /// Error message of the last failed attempt, if any.
+    last_error?: string,
+    /// Time at which the integration last applied the configuration.
+    applied_at?: Timestamp,
+    /// Number of containers of the stack.
+    containers: u32,
+    /// Number of running containers of the stack.
+    running: u32,
+}
+
+/// Result of applying the configuration of a managed stack.
+#[json(tagged = externally, rename_all = "lowercase")]
+variant DockerStackState {
+    /// The last check applied the stack's configuration and desired state.
+    Applied,
+    /// The last attempt failed.
+    Failed,
+    /// State that a later version defines.
+    #[json(fallback)]
+    Other: string,
+}
+
+/// Container engine of a device.
+record DockerEngineInfo {
+    /// Name of the engine, such as `Docker Engine` or `Podman Engine`.
+    name: string,
+    /// Version of the engine.
+    version: string,
+    /// Version of the engine's API.
+    api_version?: string,
+    /// Operating system of the engine's host.
+    os?: string,
+    /// CPU architecture of the engine's host.
+    arch?: string,
+    /// Kernel version of the engine's host.
+    kernel_version?: string,
+}
+
+/// Output of the `nexigon.docker.info` command.
+record DockerInfo {
+    /// Container engine of the device.
+    engine: DockerEngineInfo,
+    /// Number of containers.
+    containers: u32,
+    /// Number of running containers.
+    running: u32,
+    /// Number of images.
+    images: u32,
+    /// Number of CPUs available to the engine.
+    cpus?: u32,
+    /// Memory available to the engine in bytes.
+    memory?: u64,
+}
+
+/// Input of the commands that refer to a single container.
+///
+/// Used by `nexigon.docker.containers.start`, `nexigon.docker.containers.stop`,
+/// and `nexigon.docker.containers.restart`.
+record DockerContainerInput {
+    /// Name or ID of the container.
+    container: string,
+}
+
+/// Input of the `nexigon.docker.containers.inspect` command.
+record DockerContainerInspectInput {
+    /// Name or ID of the container.
+    container: string,
+    /// Include the values of environment variables, which often hold secrets
+    /// (defaults to false).
+    env_values?: bool,
+}
+
+/// Output of the `nexigon.docker.containers.list` command.
+record DockerContainerList {
+    /// All containers, including stopped ones.
+    containers: [DockerContainer],
+}
+
+/// Container.
+record DockerContainer {
+    /// ID of the container.
+    id: string,
+    /// Name of the container.
+    name: string,
+    /// Image of the container as specified when creating it.
+    image: string,
+    /// Command of the container.
+    command?: string,
+    /// Time at which the container was created.
+    created: Timestamp,
+    /// State of the container.
+    state: DockerContainerState,
+    /// Human-readable status, such as `Up 2 hours`.
+    status?: string,
+    /// Published and exposed ports.
+    ports: [DockerPort],
+    /// Compose stack of the container, if any.
+    stack?: string,
+    /// Compose service of the container, if any.
+    service?: string,
+}
+
+/// State of a container.
+#[json(tagged = externally, rename_all = "lowercase")]
+variant DockerContainerState {
+    Created,
+    Running,
+    Paused,
+    Restarting,
+    Removing,
+    Exited,
+    Dead,
+    /// State that the engine defines but this version does not know.
+    #[json(fallback)]
+    Other: string,
+}
+
+/// Port of a container.
+record DockerPort {
+    /// Port inside the container.
+    private_port: u16,
+    /// Port on the host, if published.
+    public_port?: u16,
+    /// Host address of a published port.
+    ip?: string,
+    /// Protocol of the port.
+    protocol: DockerPortProtocol,
+}
+
+/// Protocol of a container port.
+#[json(tagged = externally, rename_all = "lowercase")]
+variant DockerPortProtocol {
+    Tcp,
+    Udp,
+    Sctp,
+    /// Protocol that this version does not know.
+    #[json(fallback)]
+    Other: string,
+}
+
+/// Output of the `nexigon.docker.containers.inspect` command.
+record DockerContainerDetails {
+    /// ID of the container.
+    id: string,
+    /// Name of the container.
+    name: string,
+    /// Image of the container as specified when creating it.
+    image: string,
+    /// ID of the container's image.
+    image_id?: string,
+    /// Time at which the container was created.
+    created: Timestamp,
+    /// State of the container.
+    state: DockerContainerState,
+    /// Time at which the container last started.
+    started_at?: Timestamp,
+    /// Time at which the container last stopped.
+    finished_at?: Timestamp,
+    /// Exit code of the container's last run.
+    exit_code?: i64,
+    /// Error of the container's last run.
+    error?: string,
+    /// Health of the container, if it has a health check.
+    health?: string,
+    /// Number of times the engine restarted the container.
+    restart_count?: u64,
+    /// Restart policy of the container, such as `unless-stopped`.
+    restart_policy?: string,
+    /// Entrypoint of the container.
+    entrypoint?: [string],
+    /// Command of the container.
+    command?: [string],
+    /// Working directory of the container.
+    working_dir?: string,
+    /// User of the container.
+    user?: string,
+    /// Environment variables in the format `NAME=value`, or only their names
+    /// without `env_values`.
+    env: [string],
+    /// Labels of the container.
+    labels: [string: string],
+    /// Whether the container runs privileged.
+    privileged?: bool,
+    /// Network mode of the container.
+    network_mode?: string,
+    /// Mounts of the container.
+    mounts: [DockerMount],
+    /// Networks of the container.
+    networks: [DockerContainerNetwork],
+    /// Published and exposed ports.
+    ports: [DockerPort],
+    /// Compose stack of the container, if any.
+    stack?: string,
+    /// Compose service of the container, if any.
+    service?: string,
+}
+
+/// Mount of a container.
+record DockerMount {
+    /// Type of the mount, such as `bind` or `volume`.
+    kind: string,
+    /// Name of the volume, for volume mounts.
+    name?: string,
+    /// Source path on the host.
+    source?: string,
+    /// Destination path inside the container.
+    destination: string,
+    /// Whether the mount is writable.
+    read_write: bool,
+}
+
+/// Network of a container.
+record DockerContainerNetwork {
+    /// Name of the network.
+    name: string,
+    /// IPv4 address of the container in the network.
+    ip_address?: string,
+    /// Gateway of the network.
+    gateway?: string,
+    /// MAC address of the container in the network.
+    mac_address?: string,
+}
+
+/// Input of the `nexigon.docker.containers.remove` command.
+record DockerContainerRemoveInput {
+    /// Name or ID of the container.
+    container: string,
+    /// Remove the container even if it runs (defaults to false).
+    force?: bool,
+    /// Remove the anonymous volumes of the container (defaults to false).
+    volumes?: bool,
+}
+
+/// Input of the `nexigon.docker.containers.logs` command.
+///
+/// With streaming, the command follows the logs: it sends the most recent records
+/// and then each new record as a [`DockerLogRecord`] item until the container
+/// stops or the caller stops the command. Its output then has no records.
+record DockerLogsInput {
+    /// Name or ID of the container.
+    container: string,
+    /// Number of most recent lines to read from the engine (defaults to 200).
+    #[validate({ 1 <= _ <= 5000 }, message = "Tail must be between 1 and 5000.")]
+    tail?: u32,
+    /// Only return records logged after this time.
+    since?: Timestamp,
+}
+
+/// Output of the `nexigon.docker.containers.logs` command.
+///
+/// The output stays within 64 KiB, encoded as compact JSON, the default limit for
+/// the output of an operation's command step. To that end, the integration cuts
+/// messages longer than 2 KiB and omits the oldest records that do not fit.
+record DockerLogs {
+    /// Log records in chronological order.
+    records: [DockerLogRecord],
+    /// Number of older records that the integration omitted to fit the limit.
+    omitted?: u32,
+}
+
+/// Log record of a container.
+///
+/// The integration cuts messages longer than 2 KiB.
+record DockerLogRecord {
+    /// Time at which the record was logged.
+    timestamp?: Timestamp,
+    /// Output stream to which the record was written, if known.
+    ///
+    /// Unknown for containers with a terminal, whose streams are combined.
+    stream?: DockerLogStream,
+    /// Message of the record.
+    message: string,
+    /// Whether the integration cut the message.
+    truncated?: bool,
+}
+
+/// Output stream of a log record.
+#[json(tagged = externally, rename_all = "lowercase")]
+variant DockerLogStream {
+    /// Standard output.
+    Stdout,
+    /// Standard error.
+    Stderr,
+    /// Stream that a later version defines.
+    #[json(fallback)]
+    Other: string,
+}
+
+/// Input of the `nexigon.docker.containers.stats` command.
+///
+/// With streaming, the command follows the resource usage of `container`, which
+/// streaming requires: it sends a [`DockerContainerStats`] item about every second
+/// until the container stops or the caller stops the command. Its output then has
+/// no samples.
+record DockerStatsInput {
+    /// Name or ID of a container. Without streaming, defaults to all running
+    /// containers.
+    container?: string,
+}
+
+/// Output of the `nexigon.docker.containers.stats` command.
+record DockerStatsList {
+    /// Resource usage of the running containers.
+    stats: [DockerContainerStats],
+}
+
+/// Resource usage of a running container.
+record DockerContainerStats {
+    /// ID of the container, or the requested reference for a single container.
+    id: string,
+    /// Name of the container, or the requested reference for a single container.
+    name: string,
+    /// CPU usage in percent of one CPU.
+    cpu_percent: f64,
+    /// Memory usage in bytes.
+    memory_usage: u64,
+    /// Memory limit in bytes.
+    memory_limit?: u64,
+    /// Bytes received over the network.
+    network_rx: u64,
+    /// Bytes sent over the network.
+    network_tx: u64,
+    /// Bytes read from block devices.
+    block_read: u64,
+    /// Bytes written to block devices.
+    block_write: u64,
+    /// Number of processes.
+    pids?: u64,
+}
+
+/// Output of the `nexigon.docker.images.list` command.
+record DockerImageList {
+    /// Images on the engine, including images without tags but not the
+    /// intermediate images of builds.
+    images: [DockerImage],
+}
+
+/// Image.
+record DockerImage {
+    /// ID of the image.
+    id: string,
+    /// Tags of the image, such as `alpine:3`.
+    tags: [string],
+    /// Repository digests of the image.
+    digests: [string],
+    /// Time at which the image was created.
+    created: Timestamp,
+    /// Size of the image in bytes.
+    size: u64,
+    /// Number of containers that use the image, if known.
+    containers?: u32,
+}
+
+/// Input of the `nexigon.docker.images.pull` command.
+record DockerImagePullInput {
+    /// Reference of the image, such as `docker.io/library/alpine:3`.
+    image: string,
+}
+
+/// Input of the `nexigon.docker.images.remove` command.
+record DockerImageRemoveInput {
+    /// ID, tag, or digest of the image.
+    image: string,
+    /// Remove the image even if containers use it (defaults to false).
+    force?: bool,
+}
+
+/// Input of the prune commands.
+///
+/// Used by `nexigon.docker.images.prune`, `nexigon.docker.volumes.prune`, and
+/// `nexigon.docker.networks.prune`.
+record DockerPruneInput {
+    /// Also remove unused images with tags or unused named volumes (defaults to
+    /// false).
+    ///
+    /// Without it, `nexigon.docker.images.prune` removes only images without tags.
+    /// `nexigon.docker.volumes.prune` removes only anonymous volumes on Docker
+    /// Engine 23 and later, while Podman and earlier versions of Docker also
+    /// remove unused named volumes. Networks ignore it.
+    all?: bool,
+}
+
+/// Output of the prune commands.
+record DockerPruneResult {
+    /// Number of removed objects.
+    removed: u32,
+    /// Freed storage in bytes, if known.
+    reclaimed?: u64,
+}
+
+/// Output of the `nexigon.docker.volumes.list` command.
+record DockerVolumeList {
+    /// All volumes.
+    volumes: [DockerVolume],
+}
+
+/// Volume.
+record DockerVolume {
+    /// Name of the volume.
+    name: string,
+    /// Driver of the volume.
+    driver: string,
+    /// Path of the volume on the host.
+    mountpoint?: string,
+    /// Time at which the volume was created.
+    created?: Timestamp,
+    /// Compose stack of the volume, if any.
+    stack?: string,
+    /// Names of the containers that mount the volume.
+    containers: [string],
+}
+
+/// Input of the `nexigon.docker.volumes.create` command.
+record DockerVolumeCreateInput {
+    /// Name of the volume.
+    name: string,
+    /// Driver of the volume (defaults to `local`).
+    driver?: string,
+}
+
+/// Input of the `nexigon.docker.volumes.remove` command.
+record DockerVolumeRemoveInput {
+    /// Name of the volume.
+    name: string,
+    /// Remove the volume even if containers use it (defaults to false).
+    force?: bool,
+}
+
+/// Output of the `nexigon.docker.networks.list` command.
+record DockerNetworkList {
+    /// All networks.
+    networks: [DockerNetwork],
+}
+
+/// Network.
+record DockerNetwork {
+    /// ID of the network.
+    id: string,
+    /// Name of the network.
+    name: string,
+    /// Driver of the network, such as `bridge`.
+    driver: string,
+    /// Scope of the network, such as `local`.
+    scope?: string,
+    /// Whether the network has no access to external networks.
+    internal: bool,
+    /// Subnets of the network in CIDR notation.
+    subnets: [string],
+    /// Compose stack of the network, if any.
+    stack?: string,
+    /// Time at which the network was created.
+    created?: Timestamp,
+}
+
+/// Input of the `nexigon.docker.networks.create` command.
+record DockerNetworkCreateInput {
+    /// Name of the network.
+    name: string,
+    /// Driver of the network (defaults to `bridge`).
+    driver?: string,
+    /// Whether the network has no access to external networks (defaults to
+    /// false).
+    internal?: bool,
+}
+
+/// Input of the `nexigon.docker.networks.remove` command.
+record DockerNetworkRemoveInput {
+    /// Name or ID of the network.
+    network: string,
+}
+
+/// Output of the `nexigon.docker.stacks.list` command.
+record DockerStackList {
+    /// Managed stacks, stacks that the integration deployed, and other Compose
+    /// stacks with containers on the device.
+    stacks: [DockerStack],
+}
+
+/// Compose stack on a device.
+record DockerStack {
+    /// Name of the stack, which is its Compose project name.
+    name: string,
+    /// Whether `dev.nexigon.docker.config` lists the stack.
+    managed: bool,
+    /// Whether the integration deployed the stack, so that its Compose file is
+    /// available through `nexigon.docker.stacks.get`.
+    deployed: bool,
+    /// Number of containers of the stack.
+    containers: u32,
+    /// Number of running containers of the stack.
+    running: u32,
+}
+
+/// Input of the commands that refer to a single stack.
+///
+/// Used by `nexigon.docker.stacks.get`, `nexigon.docker.stacks.start`,
+/// `nexigon.docker.stacks.stop`, `nexigon.docker.stacks.restart`,
+/// `nexigon.docker.stacks.update`, and `nexigon.docker.stacks.remove`.
+record DockerStackInput {
+    /// Name of the stack.
+    stack: string,
+}
+
+/// Output of the `nexigon.docker.stacks.get` command.
+record DockerStackDefinition {
+    /// Contents of the Compose file.
+    compose: string,
+    /// Variables for interpolation in the Compose file.
+    env: [string: string],
+}
+
+/// Input of the `nexigon.docker.stacks.deploy` command.
+///
+/// Creates or updates a stack that `dev.nexigon.docker.config` does not manage
+/// and starts its containers.
+record DockerStackDeployInput {
+    /// Name of the stack.
+    stack: string,
+    /// Contents of the Compose file.
+    compose: string,
+    /// Variables for interpolation in the Compose file.
+    env?: [string: string],
+}

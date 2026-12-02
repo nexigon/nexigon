@@ -51,6 +51,7 @@ use tracing::warn;
 
 use crate::config::Config;
 use crate::device_api::connect_device_executor;
+use crate::docker::Docker;
 use crate::handlers;
 use crate::handlers::BuiltinHandler;
 use crate::handlers::CommandRegistry;
@@ -335,6 +336,7 @@ pub(crate) async fn run_sessions(
     let firewall_check_requested = Arc::new(Notify::new());
     let app_control = AppControl::new(device_lock.clone());
     let mut systemd = crate::systemd::settings(&config).map(SystemdControl::new);
+    let docker = docker_integration(&config, config_dir, &device_lock);
     let command_registry = command_registry(
         &config,
         system_updates.is_some().then(|| check_requested.clone()),
@@ -342,11 +344,13 @@ pub(crate) async fn run_sessions(
         systemd.as_ref(),
         firewall.is_some().then(|| firewall_check_requested.clone()),
         system_runtime_refresh_requested,
+        docker.as_ref(),
     );
     let command_slots = command_slots();
     let endpoints = SessionEndpoints {
         config: config.clone(),
         command_registry: command_registry.clone(),
+        docker: docker.clone(),
         command_slots: command_slots.clone(),
         supervisor_queue_capacity: crate::config::multiplex_settings(&config)
             .context("invalid multiplex configuration")?
@@ -558,8 +562,21 @@ pub(crate) async fn run_sessions(
                     tokio::spawn(crate::firewall::run(
                         settings,
                         link.clone(),
-                        session_device_id,
+                        session_device_id.clone(),
                         firewall_check_requested.clone(),
+                        stopping.clone(),
+                    )),
+                ));
+            }
+            if let Some(docker) = &docker
+                && docker.settings().stacks_allowed()
+            {
+                integrations.push((
+                    "Docker integration",
+                    tokio::spawn(crate::docker::run(
+                        docker.clone(),
+                        link.clone(),
+                        session_device_id,
                         stopping.clone(),
                     )),
                 ));
@@ -606,6 +623,7 @@ pub(crate) async fn run_sessions(
 struct SessionEndpoints {
     config: Arc<Config>,
     command_registry: Option<Arc<CommandRegistry>>,
+    docker: Option<Arc<Docker>>,
     command_slots: Arc<Semaphore>,
     supervisor_queue_capacity: usize,
     /// Time allowed for identifying the device after connecting.
@@ -707,6 +725,7 @@ impl SessionTasks {
                     connection,
                     endpoints.config.clone(),
                     endpoints.command_registry.clone(),
+                    endpoints.docker.clone(),
                     EndpointLimits::new(endpoints.command_slots.clone()),
                     task_tx.clone(),
                     cancellation.clone(),
@@ -845,6 +864,7 @@ fn command_registry(
     systemd: Option<&SystemdControl>,
     firewall_check: Option<Arc<Notify>>,
     system_runtime_refresh_requested: Option<Arc<Notify>>,
+    docker: Option<&Arc<Docker>>,
 ) -> Option<Arc<CommandRegistry>> {
     let commands = config.commands.as_ref();
     let custom_commands = commands.and_then(|h| h.enabled).unwrap_or(false);
@@ -854,6 +874,7 @@ fn command_registry(
         && systemd.is_none()
         && firewall_check.is_none()
         && system_runtime_refresh_requested.is_none()
+        && docker.is_none()
     {
         return None;
     }
@@ -939,7 +960,32 @@ fn command_registry(
             }),
         );
     }
+    if let Some(docker) = docker {
+        crate::docker::commands::register(&mut registry, docker);
+    }
     Some(Arc::new(registry))
+}
+
+/// Create the Docker integration if the configuration enables it.
+///
+/// Without a usable client of the engine, the agent runs without the
+/// integration.
+fn docker_integration(
+    config: &Config,
+    config_dir: &Path,
+    device_lock: &Arc<Mutex<()>>,
+) -> Option<Arc<Docker>> {
+    let settings = crate::docker::settings(config, &crate::data_path(config, config_dir))?;
+    match Docker::new(settings, device_lock.clone()) {
+        Ok(docker) => Some(docker),
+        Err(error) => {
+            error!(
+                error = format!("{error:#}"),
+                "failed to set up the Docker integration, which is disabled"
+            );
+            None
+        }
+    }
 }
 
 /// Handler of a command that wakes an integration, for example for a check.
@@ -954,6 +1000,7 @@ async fn run_connection_event_loop<S, E>(
     connection: S,
     config: Arc<Config>,
     command_registry: Option<Arc<CommandRegistry>>,
+    docker: Option<Arc<Docker>>,
     limits: EndpointLimits,
     task_tx: mpsc::Sender<SupervisedTask>,
     cancellation: CancellationToken,
@@ -978,6 +1025,7 @@ where
                             request,
                             &config,
                             command_registry.as_ref(),
+                            docker.as_ref(),
                             &limits,
                             &task_tx,
                             &cancellation,
@@ -999,6 +1047,7 @@ fn handle_channel_request(
     request: nexigon_multiplex::ChannelRequest,
     config: &Arc<Config>,
     command_registry: Option<&Arc<CommandRegistry>>,
+    docker: Option<&Arc<Docker>>,
     limits: &EndpointLimits,
     task_tx: &mpsc::Sender<SupervisedTask>,
     cancellation: &CancellationToken,
@@ -1077,6 +1126,53 @@ fn handle_channel_request(
         #[cfg(not(target_os = "linux"))]
         {
             request.reject(b"terminal not supported on this platform");
+            return;
+        }
+    }
+
+    if let Some(target) = endpoint.strip_prefix(crate::docker::exec::ENDPOINT_PREFIX) {
+        #[cfg(target_os = "linux")]
+        {
+            let Some(docker) = docker.filter(|docker| docker.settings().exec_allowed()) else {
+                request.reject(b"container consoles not enabled");
+                return;
+            };
+            let exec_request = match crate::docker::exec::ExecRequest::parse(target) {
+                Ok(exec_request) => exec_request,
+                Err(error) => {
+                    request.reject(error.as_bytes());
+                    return;
+                }
+            };
+            // Consoles share the limit of terminal sessions.
+            let Ok(terminal_permit) = limits.terminals.clone().try_acquire_owned() else {
+                request.reject(b"too many concurrent terminal sessions");
+                return;
+            };
+            let Ok(task_slot) = task_tx.clone().try_reserve_owned() else {
+                request.reject(b"agent task queue is full");
+                return;
+            };
+            let docker = docker.clone();
+            let cancellation = cancellation.clone();
+            request.accept(move |channel| {
+                task_slot.send(SupervisedTask::new(TaskKind::Terminal, async move {
+                    let _terminal_permit = terminal_permit;
+                    crate::docker::exec::handle_exec_session(
+                        channel,
+                        docker,
+                        exec_request,
+                        cancellation,
+                    )
+                    .await
+                }));
+            });
+            return;
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (target, docker);
+            request.reject(b"container consoles not supported on this platform");
             return;
         }
     }
@@ -1350,6 +1446,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )?;
         Some(
             registry
@@ -1503,6 +1600,7 @@ mod tests {
                             run_connection_event_loop(
                                 agent_connection,
                                 config,
+                                None,
                                 None,
                                 limits,
                                 task_tx,

@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+bytes.workspace = true
 clap.workspace = true
 futures.workspace = true
 jiff.workspace = true
@@ -33,7 +34,7 @@ nexigon-version.workspace = true
 rand.workspace = true
 regex.workspace = true
 reportify.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["json", "stream"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -52,7 +53,6 @@ zbus.workspace = true
 sidex-build-rs.workspace = true
 
 [dev-dependencies]
-bytes.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(unix)'.dependencies]

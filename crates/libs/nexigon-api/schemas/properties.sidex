@@ -611,6 +611,20 @@ record AgentConfig {
     terminal?: AgentTerminalConfig,
     /// Commands feature configuration.
     commands?: AgentCommandsConfig,
+    /// Docker integration configuration.
+    docker?: AgentDockerConfig,
+}
+
+/// Agent Docker integration configuration.
+record AgentDockerConfig {
+    /// Whether the Docker integration is enabled.
+    enabled?: bool,
+    /// Whether the integration only inspects the engine and rejects changes.
+    read_only?: bool,
+    /// Whether consoles in containers are allowed.
+    exec?: bool,
+    /// Whether Compose stacks can be deployed and changed.
+    stacks?: bool,
 }
 
 /// Agent terminal feature configuration.

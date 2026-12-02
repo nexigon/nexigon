@@ -115,6 +115,7 @@ fn build_agent_config(config: &Config) -> AgentConfig {
         .with_commands(Some(
             AgentCommandsConfig::new().with_enabled(Some(commands_enabled)),
         ))
+        .with_docker(Some(crate::docker::agent_config(config)))
 }
 
 /// Collect available terminal users from the config.

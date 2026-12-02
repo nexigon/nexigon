@@ -67,6 +67,7 @@ pub use nexigon_client::install_crypto_provider;
 mod bounded_output;
 pub mod config;
 pub mod device_api;
+mod docker;
 pub mod firewall;
 pub mod handlers;
 mod hub_link;

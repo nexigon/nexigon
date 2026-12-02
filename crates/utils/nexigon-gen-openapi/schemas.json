@@ -3107,6 +3107,1190 @@
     "type": "string",
     "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nA hash digest."
   },
+  "nexigon_api.docker.DockerConfig": {
+    "type": "object",
+    "description": "Docker configuration (`dev.nexigon.docker.config`).\n\nDesired state of the Compose stacks on a device. The integration manages the\nstacks listed in `stacks` and leaves other stacks untouched. Removing a stack\nfrom `stacks` ends its management and leaves it in its current state. To remove\na stack, set its `state` to `removed`. The agent only applies a protected\nvalue of the property.\n\nThe integration applies a stack when its configuration changes, retries a\nfailed attempt, and restores a stack that drifted from its desired state, each\nat the next check. [`DockerStatus`] describes how the contract evolves.",
+    "properties": {
+      "formatVersion": {
+        "type": "integer",
+        "format": "uint32",
+        "maximum": 4294967295,
+        "minimum": 0
+      },
+      "stacks": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/components/schemas/nexigon_api.docker.DockerStackConfig"
+        }
+      }
+    },
+    "required": [],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerContainer": {
+    "type": "object",
+    "description": "Container.",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "image": {
+        "type": "string"
+      },
+      "command": {
+        "type": "string"
+      },
+      "created": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      },
+      "state": {
+        "$ref": "#/components/schemas/nexigon_api.docker.DockerContainerState"
+      },
+      "status": {
+        "type": "string"
+      },
+      "ports": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.docker.DockerPort"
+        }
+      },
+      "stack": {
+        "type": "string"
+      },
+      "service": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "image",
+      "created",
+      "state",
+      "ports"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerContainerDetails": {
+    "type": "object",
+    "description": "Output of the `nexigon.docker.containers.inspect` command.",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "image": {
+        "type": "string"
+      },
+      "imageId": {
+        "type": "string"
+      },
+      "created": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      },
+      "state": {
+        "$ref": "#/components/schemas/nexigon_api.docker.DockerContainerState"
+      },
+      "startedAt": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      },
+      "finishedAt": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      },
+      "exitCode": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "format": "int64",
+        "pattern": "^-?[0-9]+$"
+      },
+      "error": {
+        "type": "string"
+      },
+      "health": {
+        "type": "string"
+      },
+      "restartCount": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "pattern": "^[0-9]+$"
+      },
+      "restartPolicy": {
+        "type": "string"
+      },
+      "entrypoint": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "command": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "workingDir": {
+        "type": "string"
+      },
+      "user": {
+        "type": "string"
+      },
+      "env": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "labels": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "privileged": {
+        "type": "boolean"
+      },
+      "networkMode": {
+        "type": "string"
+      },
+      "mounts": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.docker.DockerMount"
+        }
+      },
+      "networks": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.docker.DockerContainerNetwork"
+        }
+      },
+      "ports": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.docker.DockerPort"
+        }
+      },
+      "stack": {
+        "type": "string"
+      },
+      "service": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "image",
+      "created",
+      "state",
+      "env",
+      "labels",
+      "mounts",
+      "networks",
+      "ports"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerContainerInput": {
+    "type": "object",
+    "description": "Input of the commands that refer to a single container.\n\nUsed by `nexigon.docker.containers.start`, `nexigon.docker.containers.stop`,\nand `nexigon.docker.containers.restart`.",
+    "properties": {
+      "container": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "container"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerContainerInspectInput": {
+    "type": "object",
+    "description": "Input of the `nexigon.docker.containers.inspect` command.",
+    "properties": {
+      "container": {
+        "type": "string"
+      },
+      "envValues": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "container"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerContainerList": {
+    "type": "object",
+    "description": "Output of the `nexigon.docker.containers.list` command.",
+    "properties": {
+      "containers": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.docker.DockerContainer"
+        }
+      }
+    },
+    "required": [
+      "containers"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerContainerNetwork": {
+    "type": "object",
+    "description": "Network of a container.",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "ipAddress": {
+        "type": "string"
+      },
+      "gateway": {
+        "type": "string"
+      },
+      "macAddress": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerContainerRemoveInput": {
+    "type": "object",
+    "description": "Input of the `nexigon.docker.containers.remove` command.",
+    "properties": {
+      "container": {
+        "type": "string"
+      },
+      "force": {
+        "type": "boolean"
+      },
+      "volumes": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "container"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerContainerState": {
+    "description": "State of a container.",
+    "anyOf": [
+      {
+        "enum": [
+          "created",
+          "running",
+          "paused",
+          "restarting",
+          "removing",
+          "exited",
+          "dead"
+        ]
+      },
+      {
+        "type": "string"
+      }
+    ]
+  },
+  "nexigon_api.docker.DockerContainerStats": {
+    "type": "object",
+    "description": "Resource usage of a running container.",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "cpuPercent": {
+        "type": [
+          "number",
+          "string"
+        ],
+        "pattern": "^(NaN|[+-]?Infinity)$"
+      },
+      "memoryUsage": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "pattern": "^[0-9]+$"
+      },
+      "memoryLimit": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "pattern": "^[0-9]+$"
+      },
+      "networkRx": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "pattern": "^[0-9]+$"
+      },
+      "networkTx": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "pattern": "^[0-9]+$"
+      },
+      "blockRead": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "pattern": "^[0-9]+$"
+      },
+      "blockWrite": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "pattern": "^[0-9]+$"
+      },
+      "pids": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "pattern": "^[0-9]+$"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "cpuPercent",
+      "memoryUsage",
+      "networkRx",
+      "networkTx",
+      "blockRead",
+      "blockWrite"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerEngineInfo": {
+    "type": "object",
+    "description": "Container engine of a device.",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "version": {
+        "type": "string"
+      },
+      "apiVersion": {
+        "type": "string"
+      },
+      "os": {
+        "type": "string"
+      },
+      "arch": {
+        "type": "string"
+      },
+      "kernelVersion": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "name",
+      "version"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerImage": {
+    "type": "object",
+    "description": "Image.",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "tags": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "digests": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "created": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      },
+      "size": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "pattern": "^[0-9]+$"
+      },
+      "containers": {
+        "type": "integer",
+        "format": "uint32",
+        "maximum": 4294967295,
+        "minimum": 0
+      }
+    },
+    "required": [
+      "id",
+      "tags",
+      "digests",
+      "created",
+      "size"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerImageList": {
+    "type": "object",
+    "description": "Output of the `nexigon.docker.images.list` command.",
+    "properties": {
+      "images": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.docker.DockerImage"
+        }
+      }
+    },
+    "required": [
+      "images"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerImagePullInput": {
+    "type": "object",
+    "description": "Input of the `nexigon.docker.images.pull` command.",
+    "properties": {
+      "image": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "image"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerImageRemoveInput": {
+    "type": "object",
+    "description": "Input of the `nexigon.docker.images.remove` command.",
+    "properties": {
+      "image": {
+        "type": "string"
+      },
+      "force": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "image"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerInfo": {
+    "type": "object",
+    "description": "Output of the `nexigon.docker.info` command.",
+    "properties": {
+      "engine": {
+        "$ref": "#/components/schemas/nexigon_api.docker.DockerEngineInfo"
+      },
+      "containers": {
+        "type": "integer",
+        "format": "uint32",
+        "maximum": 4294967295,
+        "minimum": 0
+      },
+      "running": {
+        "type": "integer",
+        "format": "uint32",
+        "maximum": 4294967295,
+        "minimum": 0
+      },
+      "images": {
+        "type": "integer",
+        "format": "uint32",
+        "maximum": 4294967295,
+        "minimum": 0
+      },
+      "cpus": {
+        "type": "integer",
+        "format": "uint32",
+        "maximum": 4294967295,
+        "minimum": 0
+      },
+      "memory": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "pattern": "^[0-9]+$"
+      }
+    },
+    "required": [
+      "engine",
+      "containers",
+      "running",
+      "images"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerLogRecord": {
+    "type": "object",
+    "description": "Log record of a container.\n\nThe integration cuts messages longer than 2 KiB.",
+    "properties": {
+      "timestamp": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      },
+      "stream": {
+        "$ref": "#/components/schemas/nexigon_api.docker.DockerLogStream"
+      },
+      "message": {
+        "type": "string"
+      },
+      "truncated": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "message"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerLogStream": {
+    "description": "Output stream of a log record.",
+    "anyOf": [
+      {
+        "enum": [
+          "stdout",
+          "stderr"
+        ]
+      },
+      {
+        "type": "string"
+      }
+    ]
+  },
+  "nexigon_api.docker.DockerLogs": {
+    "type": "object",
+    "description": "Output of the `nexigon.docker.containers.logs` command.\n\nThe output stays within 64 KiB, encoded as compact JSON, the default limit for\nthe output of an operation's command step. To that end, the integration cuts\nmessages longer than 2 KiB and omits the oldest records that do not fit.",
+    "properties": {
+      "records": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.docker.DockerLogRecord"
+        }
+      },
+      "omitted": {
+        "type": "integer",
+        "format": "uint32",
+        "maximum": 4294967295,
+        "minimum": 0
+      }
+    },
+    "required": [
+      "records"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerLogsInput": {
+    "type": "object",
+    "description": "Input of the `nexigon.docker.containers.logs` command.\n\nWith streaming, the command follows the logs: it sends the most recent records\nand then each new record as a [`DockerLogRecord`] item until the container\nstops or the caller stops the command. Its output then has no records.",
+    "properties": {
+      "container": {
+        "type": "string"
+      },
+      "tail": {
+        "type": "integer",
+        "format": "uint32",
+        "maximum": 4294967295,
+        "minimum": 0
+      },
+      "since": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      }
+    },
+    "required": [
+      "container"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerMount": {
+    "type": "object",
+    "description": "Mount of a container.",
+    "properties": {
+      "kind": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "source": {
+        "type": "string"
+      },
+      "destination": {
+        "type": "string"
+      },
+      "readWrite": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "kind",
+      "destination",
+      "readWrite"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerNetwork": {
+    "type": "object",
+    "description": "Network.",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "driver": {
+        "type": "string"
+      },
+      "scope": {
+        "type": "string"
+      },
+      "internal": {
+        "type": "boolean"
+      },
+      "subnets": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "stack": {
+        "type": "string"
+      },
+      "created": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "driver",
+      "internal",
+      "subnets"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerNetworkCreateInput": {
+    "type": "object",
+    "description": "Input of the `nexigon.docker.networks.create` command.",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "driver": {
+        "type": "string"
+      },
+      "internal": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerNetworkList": {
+    "type": "object",
+    "description": "Output of the `nexigon.docker.networks.list` command.",
+    "properties": {
+      "networks": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.docker.DockerNetwork"
+        }
+      }
+    },
+    "required": [
+      "networks"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerNetworkRemoveInput": {
+    "type": "object",
+    "description": "Input of the `nexigon.docker.networks.remove` command.",
+    "properties": {
+      "network": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "network"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerPort": {
+    "type": "object",
+    "description": "Port of a container.",
+    "properties": {
+      "privatePort": {
+        "type": "integer",
+        "maximum": 65535,
+        "minimum": 0
+      },
+      "publicPort": {
+        "type": "integer",
+        "maximum": 65535,
+        "minimum": 0
+      },
+      "ip": {
+        "type": "string"
+      },
+      "protocol": {
+        "$ref": "#/components/schemas/nexigon_api.docker.DockerPortProtocol"
+      }
+    },
+    "required": [
+      "privatePort",
+      "protocol"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerPortProtocol": {
+    "description": "Protocol of a container port.",
+    "anyOf": [
+      {
+        "enum": [
+          "tcp",
+          "udp",
+          "sctp"
+        ]
+      },
+      {
+        "type": "string"
+      }
+    ]
+  },
+  "nexigon_api.docker.DockerPruneInput": {
+    "type": "object",
+    "description": "Input of the prune commands.\n\nUsed by `nexigon.docker.images.prune`, `nexigon.docker.volumes.prune`, and\n`nexigon.docker.networks.prune`.",
+    "properties": {
+      "all": {
+        "type": "boolean"
+      }
+    },
+    "required": [],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerPruneResult": {
+    "type": "object",
+    "description": "Output of the prune commands.",
+    "properties": {
+      "removed": {
+        "type": "integer",
+        "format": "uint32",
+        "maximum": 4294967295,
+        "minimum": 0
+      },
+      "reclaimed": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "pattern": "^[0-9]+$"
+      }
+    },
+    "required": [
+      "removed"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerStack": {
+    "type": "object",
+    "description": "Compose stack on a device.",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "managed": {
+        "type": "boolean"
+      },
+      "deployed": {
+        "type": "boolean"
+      },
+      "containers": {
+        "type": "integer",
+        "format": "uint32",
+        "maximum": 4294967295,
+        "minimum": 0
+      },
+      "running": {
+        "type": "integer",
+        "format": "uint32",
+        "maximum": 4294967295,
+        "minimum": 0
+      }
+    },
+    "required": [
+      "name",
+      "managed",
+      "deployed",
+      "containers",
+      "running"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerStackConfig": {
+    "type": "object",
+    "description": "Desired state of a managed Compose stack.",
+    "properties": {
+      "compose": {
+        "type": "string"
+      },
+      "env": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "state": {
+        "$ref": "#/components/schemas/nexigon_api.docker.DockerStackDesiredState"
+      },
+      "rollout": {
+        "type": "integer",
+        "format": "uint32",
+        "maximum": 4294967295,
+        "minimum": 0
+      }
+    },
+    "required": [
+      "compose"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerStackDefinition": {
+    "type": "object",
+    "description": "Output of the `nexigon.docker.stacks.get` command.",
+    "properties": {
+      "compose": {
+        "type": "string"
+      },
+      "env": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "compose",
+      "env"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerStackDeployInput": {
+    "type": "object",
+    "description": "Input of the `nexigon.docker.stacks.deploy` command.\n\nCreates or updates a stack that `dev.nexigon.docker.config` does not manage\nand starts its containers.",
+    "properties": {
+      "stack": {
+        "type": "string"
+      },
+      "compose": {
+        "type": "string"
+      },
+      "env": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "stack",
+      "compose"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerStackDesiredState": {
+    "description": "Desired state of a managed Compose stack.",
+    "anyOf": [
+      {
+        "enum": [
+          "running",
+          "stopped",
+          "removed"
+        ]
+      },
+      {
+        "type": "string"
+      }
+    ]
+  },
+  "nexigon_api.docker.DockerStackInput": {
+    "type": "object",
+    "description": "Input of the commands that refer to a single stack.\n\nUsed by `nexigon.docker.stacks.get`, `nexigon.docker.stacks.start`,\n`nexigon.docker.stacks.stop`, `nexigon.docker.stacks.restart`,\n`nexigon.docker.stacks.update`, and `nexigon.docker.stacks.remove`.",
+    "properties": {
+      "stack": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "stack"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerStackList": {
+    "type": "object",
+    "description": "Output of the `nexigon.docker.stacks.list` command.",
+    "properties": {
+      "stacks": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.docker.DockerStack"
+        }
+      }
+    },
+    "required": [
+      "stacks"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerStackState": {
+    "description": "Result of applying the configuration of a managed stack.",
+    "anyOf": [
+      {
+        "enum": [
+          "applied",
+          "failed"
+        ]
+      },
+      {
+        "type": "string"
+      }
+    ]
+  },
+  "nexigon_api.docker.DockerStackStatus": {
+    "type": "object",
+    "description": "Status of a Compose stack on a device.",
+    "properties": {
+      "managed": {
+        "type": "boolean"
+      },
+      "state": {
+        "$ref": "#/components/schemas/nexigon_api.docker.DockerStackState"
+      },
+      "lastError": {
+        "type": "string"
+      },
+      "appliedAt": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      },
+      "containers": {
+        "type": "integer",
+        "format": "uint32",
+        "maximum": 4294967295,
+        "minimum": 0
+      },
+      "running": {
+        "type": "integer",
+        "format": "uint32",
+        "maximum": 4294967295,
+        "minimum": 0
+      }
+    },
+    "required": [
+      "managed",
+      "containers",
+      "running"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerStatsInput": {
+    "type": "object",
+    "description": "Input of the `nexigon.docker.containers.stats` command.\n\nWith streaming, the command follows the resource usage of `container`, which\nstreaming requires: it sends a [`DockerContainerStats`] item about every second\nuntil the container stops or the caller stops the command. Its output then has\nno samples.",
+    "properties": {
+      "container": {
+        "type": "string"
+      }
+    },
+    "required": [],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerStatsList": {
+    "type": "object",
+    "description": "Output of the `nexigon.docker.containers.stats` command.",
+    "properties": {
+      "stats": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.docker.DockerContainerStats"
+        }
+      }
+    },
+    "required": [
+      "stats"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerStatus": {
+    "type": "object",
+    "description": "Docker status (`dev.nexigon.docker.status`).\n\nActual state of the Compose stacks on a device, published by the Docker\nintegration.\n\nWhile the integration is experimental, later versions may change the format\nwithout incrementing its version. Readers ignore fields that they do not know\nand treat unknown states as unknown.",
+    "properties": {
+      "formatVersion": {
+        "type": "integer",
+        "format": "uint32",
+        "maximum": 4294967295,
+        "minimum": 0
+      },
+      "configVersion": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "pattern": "^[0-9]+$"
+      },
+      "lastError": {
+        "type": "string"
+      },
+      "engine": {
+        "$ref": "#/components/schemas/nexigon_api.docker.DockerEngineInfo"
+      },
+      "stacks": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/components/schemas/nexigon_api.docker.DockerStackStatus"
+        }
+      }
+    },
+    "required": [
+      "stacks"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerVolume": {
+    "type": "object",
+    "description": "Volume.",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "driver": {
+        "type": "string"
+      },
+      "mountpoint": {
+        "type": "string"
+      },
+      "created": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      },
+      "stack": {
+        "type": "string"
+      },
+      "containers": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "name",
+      "driver",
+      "containers"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerVolumeCreateInput": {
+    "type": "object",
+    "description": "Input of the `nexigon.docker.volumes.create` command.",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "driver": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerVolumeList": {
+    "type": "object",
+    "description": "Output of the `nexigon.docker.volumes.list` command.",
+    "properties": {
+      "volumes": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.docker.DockerVolume"
+        }
+      }
+    },
+    "required": [
+      "volumes"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.docker.DockerVolumeRemoveInput": {
+    "type": "object",
+    "description": "Input of the `nexigon.docker.volumes.remove` command.",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "force": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "unevaluatedProperties": false
+  },
   "nexigon_api.errors.ActionError": {
     "type": "object",
     "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nAction error.",
@@ -7369,6 +8553,29 @@
       },
       "commands": {
         "$ref": "#/components/schemas/nexigon_api.properties.AgentCommandsConfig"
+      },
+      "docker": {
+        "$ref": "#/components/schemas/nexigon_api.properties.AgentDockerConfig"
+      }
+    },
+    "required": [],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.properties.AgentDockerConfig": {
+    "type": "object",
+    "description": "Agent Docker integration configuration.",
+    "properties": {
+      "enabled": {
+        "type": "boolean"
+      },
+      "readOnly": {
+        "type": "boolean"
+      },
+      "exec": {
+        "type": "boolean"
+      },
+      "stacks": {
+        "type": "boolean"
       }
     },
     "required": [],

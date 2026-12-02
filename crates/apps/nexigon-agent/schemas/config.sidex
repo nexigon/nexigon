@@ -89,8 +89,8 @@ record SignerConfig {
 /// Integrations with other software on the device.
 ///
 /// At most one system update integration may be enabled. App management, the
-/// systemd integration, the firewall integration, and the System Runtime
-/// integration can be enabled alongside it.
+/// systemd integration, the firewall integration, the System Runtime
+/// integration, and the Docker integration can be enabled alongside it.
 #[json(rename_all = "kebab-case")]
 record IntegrationsConfig {
     /// Rugix integration.
@@ -103,6 +103,8 @@ record IntegrationsConfig {
     firewall?: FirewallIntegrationConfig,
     /// System Runtime integration.
     system_runtime?: SystemRuntimeIntegrationConfig,
+    /// Docker integration.
+    docker?: DockerIntegrationConfig,
 }
 
 /// systemd integration.
@@ -219,6 +221,63 @@ record SystemRuntimeIntegrationConfig {
     /// Nexigon Hub, below `run/system-runtime` in `root`. Without them, the
     /// agent removes its records when it starts.
     agent_records?: bool,
+}
+
+/// Docker integration, which is experimental.
+///
+/// Lets Nexigon Hub manage the containers, images, volumes, networks, and Compose
+/// stacks of a Docker or Podman engine through the `nexigon.docker.*` commands.
+/// Access to the engine grants root privileges on the device, so the integration
+/// is disabled by default, and consoles in containers and Compose stacks must be
+/// enabled separately. With `stacks` enabled, the agent also keeps the stacks on
+/// the device in the desired state of a protected `dev.nexigon.docker.config` and
+/// reports their status in `dev.nexigon.docker.status`.
+#[json(rename_all = "kebab-case")]
+record DockerIntegrationConfig {
+    /// Whether the Docker integration is enabled (defaults to false).
+    enabled?: bool,
+    /// Container engine (defaults to `docker`).
+    ///
+    /// Selects the command-line tool for pulling images and running Compose and
+    /// the default socket.
+    engine?: DockerEngine,
+    /// Path to the engine's API socket.
+    ///
+    /// Defaults to `/var/run/docker.sock` for Docker and to
+    /// `/run/podman/podman.sock` for Podman. Podman serves the API once
+    /// `podman.socket` is enabled.
+    socket?: PathBuf,
+    /// Only inspect the engine and reject all changes (defaults to false).
+    ///
+    /// Takes priority over `exec` and `stacks`.
+    read_only?: bool,
+    /// Allow consoles in containers (defaults to false).
+    ///
+    /// A console in a privileged container grants root access to the device.
+    /// Consoles also require remote terminal access in Nexigon Hub.
+    exec?: bool,
+    /// Allow deploying and changing Compose stacks (defaults to false).
+    ///
+    /// Compose files can mount the host's filesystem and run privileged
+    /// containers.
+    stacks?: bool,
+    /// Directory for the Compose files of the stacks that the agent deploys.
+    ///
+    /// Defaults to `docker/stacks` below `data-path`.
+    stacks_path?: PathBuf,
+    /// Seconds between checks of the managed stacks (defaults to 14400).
+    check_interval_secs?: u64,
+    /// Maximum random delay of scheduled checks in seconds (defaults to 300).
+    check_jitter_secs?: u64,
+}
+
+/// Container engine.
+#[json(tagged = externally, rename_all = "lowercase")]
+variant DockerEngine {
+    /// Docker Engine with the `docker` command-line tool and its Compose plugin.
+    Docker,
+    /// Podman with the `podman` command-line tool and `podman compose`.
+    Podman,
 }
 
 /// Rugix integration.
