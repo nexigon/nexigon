@@ -10,8 +10,6 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
@@ -25,23 +23,30 @@ use std::path::Component;
 use anyhow::Context;
 use futures::future::BoxFuture;
 use nexigon_agent_protocol::FRAME_READ_TIMEOUT;
+use nexigon_agent_protocol::FrameError;
+use nexigon_agent_protocol::MAX_COMMAND_FRAME_LEN;
+use nexigon_agent_protocol::MAX_COMMAND_ITEM_FRAME_LEN;
 use nexigon_agent_protocol::MAX_COMMAND_OUTPUT_BYTES;
 use nexigon_agent_protocol::MAX_COMMAND_OUTPUT_LINE_LEN;
 use nexigon_agent_protocol::MAX_COMMAND_OUTPUT_LINES;
 use nexigon_agent_protocol::MAX_COMMAND_RUNTIME;
 use nexigon_agent_protocol::read_command_frame;
-use nexigon_agent_protocol::write_command_frame;
+use nexigon_agent_protocol::write_bounded_command_frame;
 use nexigon_api::types::devices::DeviceCommandDeviceFrame;
 use nexigon_api::types::devices::DeviceCommandDoneData;
 use nexigon_api::types::devices::DeviceCommandHubFrame;
 use nexigon_api::types::devices::DeviceCommandInvokeData;
+use nexigon_api::types::devices::DeviceCommandItemData;
 use nexigon_api::types::devices::DeviceCommandLogData;
 use nexigon_api::types::devices::DeviceCommandStatus;
 use nexigon_api::types::properties::DeviceCommandDescriptor;
 use nexigon_api::types::properties::DeviceCommandManifest;
+use nexigon_api::types::properties::DeviceCommandStream;
 use tokio::io::AsyncBufRead;
 use tokio::io::AsyncBufReadExt;
 use tokio::io::AsyncRead;
+use tokio::io::AsyncReadExt;
+use tokio::io::AsyncWrite;
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
@@ -49,7 +54,6 @@ use tracing::info;
 use tracing::warn;
 
 use crate::config::CommandDefinition;
-use crate::config::CommandSchemaBlock;
 use crate::config::Config;
 use crate::config::commands::CommandStdoutLine;
 
@@ -113,12 +117,79 @@ pub struct CommandRegistry {
 /// Handler of a command implemented by the agent itself.
 ///
 /// The handler receives the input of the command and returns its output, if
-/// any, or an error message if the command fails.
+/// any, or an error message if the command fails. An item sink is available
+/// when the descriptor advertises a stream and the interactive caller requests it.
 pub(crate) type BuiltinHandler = Arc<
-    dyn Fn(serde_json::Value) -> BoxFuture<'static, Result<Option<serde_json::Value>, String>>
+    dyn for<'a, 'writer> Fn(
+            serde_json::Value,
+            Option<CommandItemSink<'a, 'writer>>,
+        ) -> BoxFuture<'a, Result<Option<serde_json::Value>, String>>
         + Send
         + Sync,
 >;
+
+/// Sends live output to the interactive caller, waiting for channel capacity.
+pub(crate) struct CommandItemSink<'a, 'writer>(&'a CommandFrameWriter<'writer>);
+
+impl<'a, 'writer> CommandItemSink<'a, 'writer> {
+    fn for_invocation(
+        frame_writer: Option<&'a CommandFrameWriter<'writer>>,
+        request: &DeviceCommandInvokeData,
+        supports_streaming: bool,
+    ) -> Option<Self> {
+        frame_writer
+            .filter(|_| supports_streaming && request.stream_items == Some(true))
+            .map(Self)
+    }
+
+    pub(crate) async fn send(&self, value: serde_json::Value) -> Result<(), String> {
+        self.0
+            .send(DeviceCommandDeviceFrame::Item(DeviceCommandItemData::new(
+                value.into(),
+            )))
+            .await
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// Serializes writes from stdout and stderr. An interrupted frame makes the
+/// channel unusable for the final response.
+struct CommandFrameWriter<'a>(tokio::sync::Mutex<FrameWriteState<'a>>);
+
+struct FrameWriteState<'a> {
+    writer: &'a mut (dyn AsyncWrite + Unpin + Send),
+    incomplete: bool,
+}
+
+impl<'a> CommandFrameWriter<'a> {
+    fn new(writer: &'a mut (dyn AsyncWrite + Unpin + Send)) -> Self {
+        Self(tokio::sync::Mutex::new(FrameWriteState {
+            writer,
+            incomplete: false,
+        }))
+    }
+
+    async fn send(&self, frame: DeviceCommandDeviceFrame) -> anyhow::Result<()> {
+        let limit = if matches!(frame, DeviceCommandDeviceFrame::Item(_)) {
+            MAX_COMMAND_ITEM_FRAME_LEN
+        } else {
+            MAX_COMMAND_FRAME_LEN
+        };
+        let mut state = self.0.lock().await;
+        if state.incomplete {
+            anyhow::bail!("cannot write after a partial command frame");
+        }
+        state.incomplete = true;
+        let result = write_bounded_command_frame(&mut state.writer, &frame, limit).await;
+        if matches!(
+            result,
+            Ok(()) | Err(FrameError::TooLarge { .. } | FrameError::Json(_))
+        ) {
+            state.incomplete = false;
+        }
+        result.map_err(Into::into)
+    }
+}
 
 /// Command implemented by the agent itself.
 struct BuiltinCommand {
@@ -128,17 +199,18 @@ struct BuiltinCommand {
 
 impl BuiltinCommand {
     /// Run the command, which fails if it does not finish within its timeout
-    /// or `cancellation` signals that the agent stops first.
+    /// or the invocation is cancelled.
     async fn invoke(
         &self,
         request: &DeviceCommandInvokeData,
+        items: Option<CommandItemSink<'_, '_>>,
         cancellation: Option<&CancellationToken>,
     ) -> DeviceCommandDoneData {
         let started = std::time::Instant::now();
-        let input = serde_json::to_value(&request.input).unwrap_or_default();
+        let input = request.input.clone().into();
         let timeout = bounded_command_timeout(request.timeout_secs.map(u64::from), None);
         let invocation = async {
-            tokio::time::timeout(timeout, (self.handler)(input))
+            tokio::time::timeout(timeout, (self.handler)(input, items))
                 .await
                 .unwrap_or_else(|_| {
                     Err(format!(
@@ -174,6 +246,7 @@ struct LoadedCommand {
     executable: PathBuf,
     input_schema: Option<CompiledCommandSchema>,
     output_schema: Option<CompiledCommandSchema>,
+    item_schema: Option<CompiledCommandSchema>,
 }
 
 struct CompiledCommandSchema {
@@ -287,6 +360,16 @@ impl CommandRegistry {
                     .as_ref()
                     .map(|schema| schema.value.clone()))
                 .map(Into::into),
+                stream: command
+                    .definition
+                    .stream
+                    .as_ref()
+                    .map(|_| DeviceCommandStream {
+                        item_schema: command
+                            .item_schema
+                            .as_ref()
+                            .map(|schema| schema.value.clone().into()),
+                    }),
             })
             .chain(
                 self.builtins
@@ -323,28 +406,40 @@ fn load_external_command(
                     definition_path.display()
                 )
             })?;
-    let input_schema = compile_command_schema(definition.input.as_ref(), "input", definition_path)?;
-    let output_schema =
-        compile_command_schema(definition.output.as_ref(), "output", definition_path)?;
-    let schema_bytes = input_schema
-        .as_ref()
-        .map_or(0, |schema| schema.expanded_bytes)
-        .checked_add(
-            output_schema
-                .as_ref()
-                .map_or(0, |schema| schema.expanded_bytes),
-        )
-        .context("command registry schema byte count overflow")?;
-    let command_bytes = content
-        .len()
-        .checked_add(schema_bytes)
-        .context("command registry byte count overflow")?;
+    let input_schema = compile_command_schema(
+        definition.input.as_ref().map(|block| block.schema.as_ref()),
+        "input",
+        definition_path,
+    )?;
+    let output_schema = compile_command_schema(
+        definition
+            .output
+            .as_ref()
+            .map(|block| block.schema.as_ref()),
+        "output",
+        definition_path,
+    )?;
+    let item_schema = compile_command_schema(
+        definition
+            .stream
+            .as_ref()
+            .and_then(|stream| stream.schema.as_deref()),
+        "stream item",
+        definition_path,
+    )?;
+    let schema_bytes = [&input_schema, &output_schema, &item_schema]
+        .into_iter()
+        .flatten()
+        .map(|schema| schema.expanded_bytes)
+        .sum::<usize>();
+    let command_bytes = content.len() + schema_bytes;
     Ok((
         LoadedCommand {
             definition,
             executable,
             input_schema,
             output_schema,
+            item_schema,
         },
         command_bytes,
     ))
@@ -692,20 +787,20 @@ fn validate_command_name(name: &str) -> anyhow::Result<()> {
 }
 
 fn compile_command_schema(
-    block: Option<&CommandSchemaBlock>,
+    schema: Option<&str>,
     kind: &str,
     path: &Path,
 ) -> anyhow::Result<Option<CompiledCommandSchema>> {
-    let Some(block) = block else {
+    let Some(schema) = schema else {
         return Ok(None);
     };
-    if block.schema.len() > MAX_COMMAND_SCHEMA_BYTES {
+    if schema.len() > MAX_COMMAND_SCHEMA_BYTES {
         anyhow::bail!(
             "{kind} schema in {} exceeds the {MAX_COMMAND_SCHEMA_BYTES} byte limit",
             path.display()
         );
     }
-    let value: serde_json::Value = serde_json::from_str(&block.schema)
+    let value: serde_json::Value = serde_json::from_str(schema)
         .with_context(|| format!("invalid {kind} schema JSON in {}", path.display()))?;
     let mut nodes = 0usize;
     validate_schema_shape(&value, 0, &mut nodes)
@@ -1111,16 +1206,17 @@ async fn handle_handler_channel_inner(
 ) -> anyhow::Result<()> {
     let (mut chan_writer, mut chan_reader) = channel.split();
 
-    let read_frame = read_initial_hub_frame(&mut chan_reader);
-    tokio::pin!(read_frame);
-    let frame = if let Some(cancellation) = cancellation {
-        tokio::select! {
-            biased;
-            () = cancellation.cancelled() => return Ok(()),
-            result = &mut read_frame => result,
+    let frame = {
+        let read_frame = read_initial_hub_frame(&mut chan_reader);
+        if let Some(cancellation) = cancellation {
+            tokio::select! {
+                biased;
+                () = cancellation.cancelled() => return Ok(()),
+                result = read_frame => result,
+            }
+        } else {
+            read_frame.await
         }
-    } else {
-        read_frame.await
     };
     let frame = match frame {
         Ok(frame) => frame,
@@ -1131,61 +1227,36 @@ async fn handle_handler_channel_inner(
     };
     let DeviceCommandHubFrame::Invoke(request) = frame;
 
-    if validate_command_name(&request.command).is_err() {
-        let frame = DeviceCommandDeviceFrame::Done(DeviceCommandDoneData {
-            status: DeviceCommandStatus::Error,
-            output: None,
-            error: Some("invalid command name".into()),
-            log_tail: Vec::new().into(),
-            duration_ms: 0,
-        });
-        write_command_frame(&mut chan_writer, &frame).await?;
-        chan_writer.shutdown().await.ok();
-        return Ok(());
-    }
-
-    debug!(
-        command = %request.command,
-        stream_log = request.stream_log,
-        "command invocation"
-    );
-
-    if let Some(builtin) = registry.builtins.get(&*request.command) {
-        let frame = DeviceCommandDeviceFrame::Done(builtin.invoke(&request, cancellation).await);
-        write_command_frame(&mut chan_writer, &frame).await.ok();
-        chan_writer.shutdown().await.ok();
-        return Ok(());
-    }
-
-    let Some(command) = registry.get_loaded(&request.command) else {
-        let frame = DeviceCommandDeviceFrame::Done(DeviceCommandDoneData {
-            status: DeviceCommandStatus::Error,
-            output: None,
-            error: Some("command not found".into()),
-            log_tail: Vec::new().into(),
-            duration_ms: 0,
-        });
-        write_command_frame(&mut chan_writer, &frame).await?;
-        chan_writer.shutdown().await.ok();
-        return Ok(());
-    };
-
-    let result =
-        match execute_external_command(command, &request, &mut chan_writer, cancellation).await {
-            Ok(result) => result,
-            Err(error) => {
-                chan_writer.shutdown().await.ok();
-                return Err(error);
+    let invocation_cancellation =
+        cancellation.map_or_else(CancellationToken::new, CancellationToken::child_token);
+    let output = CommandFrameWriter::new(&mut chan_writer);
+    let done = {
+        let invocation = invoke_command(
+            registry,
+            &request,
+            Some(&output),
+            Some(&invocation_cancellation),
+        );
+        tokio::pin!(invocation);
+        let mut unexpected_data = [0];
+        tokio::select! {
+            biased;
+            result = chan_reader.read(&mut unexpected_data) => {
+                debug!(?result, "command peer closed the channel or sent unexpected data");
+                invocation_cancellation.cancel();
+                // Let external commands finish killing and reaping their process group.
+                if let Err(error) = invocation.await {
+                    debug!(?error, "command ended after the peer disconnected");
+                }
+                return Ok(());
             }
-        };
-    let done_frame = DeviceCommandDeviceFrame::Done(result.into_command_done());
-
-    write_command_frame(&mut chan_writer, &done_frame)
-        .await
-        .ok();
-    chan_writer.shutdown().await.ok();
-
-    Ok(())
+            result = &mut invocation => result?,
+        }
+    };
+    tokio::select! {
+        () = invocation_cancellation.cancelled() => Ok(()),
+        result = output.send(DeviceCommandDeviceFrame::Done(done)) => result,
+    }
 }
 
 async fn read_initial_hub_frame(
@@ -1219,45 +1290,50 @@ async fn invoke_registered_command_inner(
     request: DeviceCommandInvokeData,
     cancellation: Option<&CancellationToken>,
 ) -> DeviceCommandDoneData {
+    match invoke_command(registry, &request, None, cancellation).await {
+        Ok(done) => done,
+        Err(error) => {
+            warn!(command = %request.command, ?error, "command execution failed");
+            failed_command("failed to execute command")
+        }
+    }
+}
+
+async fn invoke_command(
+    registry: &CommandRegistry,
+    request: &DeviceCommandInvokeData,
+    frame_writer: Option<&CommandFrameWriter<'_>>,
+    cancellation: Option<&CancellationToken>,
+) -> anyhow::Result<DeviceCommandDoneData> {
     if validate_command_name(&request.command).is_err() {
-        return DeviceCommandDoneData {
-            status: DeviceCommandStatus::Error,
-            output: None,
-            error: Some("invalid command name".into()),
-            log_tail: Vec::new().into(),
-            duration_ms: 0,
-        };
+        return Ok(failed_command("invalid command name"));
+    }
+    if cancellation.is_some_and(CancellationToken::is_cancelled) {
+        anyhow::bail!("command execution cancelled");
     }
     if let Some(builtin) = registry.builtins.get(&*request.command) {
-        return builtin.invoke(&request, cancellation).await;
+        let item_sink = CommandItemSink::for_invocation(
+            frame_writer,
+            request,
+            builtin.descriptor.stream.is_some(),
+        );
+        return Ok(builtin.invoke(request, item_sink, cancellation).await);
     }
     let Some(command) = registry.get_loaded(&request.command) else {
-        return DeviceCommandDoneData {
-            status: DeviceCommandStatus::Error,
-            output: None,
-            error: Some("command not found".into()),
-            log_tail: Vec::new().into(),
-            duration_ms: 0,
-        };
+        return Ok(failed_command("command not found"));
     };
+    execute_external_command(command, request, frame_writer, cancellation)
+        .await
+        .map(ExternalHandlerResult::into_command_done)
+}
 
-    let mut sink = tokio::io::sink();
-    match execute_external_command(command, &request, &mut sink, cancellation).await {
-        Ok(done) => done.into_command_done(),
-        Err(error) => {
-            warn!(
-                command = %request.command,
-                error = ?error,
-                "command execution failed"
-            );
-            DeviceCommandDoneData {
-                status: DeviceCommandStatus::Error,
-                output: None,
-                error: Some("failed to execute command".into()),
-                log_tail: Vec::new().into(),
-                duration_ms: 0,
-            }
-        }
+fn failed_command(message: &str) -> DeviceCommandDoneData {
+    DeviceCommandDoneData {
+        status: DeviceCommandStatus::Error,
+        output: None,
+        error: Some(message.into()),
+        log_tail: Vec::new().into(),
+        duration_ms: 0,
     }
 }
 
@@ -1265,7 +1341,7 @@ async fn invoke_registered_command_inner(
 async fn execute_external_command(
     command: &LoadedCommand,
     request: &DeviceCommandInvokeData,
-    chan_writer: &mut (impl AsyncWriteExt + Unpin),
+    frame_writer: Option<&CommandFrameWriter<'_>>,
     cancellation: Option<&CancellationToken>,
 ) -> anyhow::Result<ExternalHandlerResult> {
     let started = std::time::Instant::now();
@@ -1284,16 +1360,14 @@ async fn execute_external_command(
         });
     }
 
-    let command_def = &command.definition;
+    if cancellation.is_some_and(CancellationToken::is_cancelled) {
+        anyhow::bail!("command execution cancelled");
+    }
 
-    let (_, args) = command_def
-        .exec
-        .handler
-        .split_first()
-        .context("handler must have at least one element")?;
+    let command_def = &command.definition;
     let mut process = tokio::process::Command::new(&command.executable);
     process
-        .args(args)
+        .args(&command_def.exec.handler[1..])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -1310,7 +1384,9 @@ async fn execute_external_command(
     })?;
     let process_group = child.id().and_then(|id| i32::try_from(id).ok());
 
-    let stream_log = request.stream_log.unwrap_or(false);
+    let log_writer = frame_writer.filter(|_| request.stream_log == Some(true));
+    let item_sink =
+        CommandItemSink::for_invocation(frame_writer, request, command_def.stream.is_some());
     let (Some(mut child_stdin), Some(child_stdout), Some(child_stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
@@ -1323,19 +1399,21 @@ async fn execute_external_command(
             let mut line =
                 serde_json::to_vec(&request.input).context("failed to serialize command input")?;
             line.push(b'\n');
-            child_stdin.write_all(&line).await.ok();
+            if let Err(error) = child_stdin.write_all(&line).await
+                && error.kind() != std::io::ErrorKind::BrokenPipe
+            {
+                return Err(error).context("failed to write command input");
+            }
         }
         drop(child_stdin);
         Ok::<(), anyhow::Error>(())
     };
 
     let output_budget = CommandOutputBudget::new();
-    let channel_write_in_progress = Arc::new(AtomicBool::new(false));
     let stderr_ring = Arc::new(Mutex::new(StderrRingBuffer::new(STDERR_TAIL_MAX_BYTES)));
     let mut stderr_reader = tokio::io::BufReader::new(child_stderr);
     let stderr_budget = output_budget.clone();
     let stderr_reader_ring = stderr_ring.clone();
-    let stderr_write_in_progress = channel_write_in_progress.clone();
     let read_stderr = async {
         while let Some(line) = read_bounded_line(
             &mut stderr_reader,
@@ -1348,19 +1426,17 @@ async fn execute_external_command(
                 .lock()
                 .map_err(|_| anyhow::anyhow!("stderr ring mutex poisoned"))?
                 .push(&line);
-            if stream_log {
+            if let Some(log_writer) = log_writer {
                 let log_frame = DeviceCommandDeviceFrame::Log(DeviceCommandLogData {
                     lines: (vec![String::from_utf8_lossy(&line).into_owned()])
                         .into_iter()
                         .map(Into::into)
                         .collect(),
                 });
-                stderr_write_in_progress.store(true, Ordering::Release);
-                let write_result = write_command_frame(chan_writer, &log_frame).await;
-                if write_result.is_ok() {
-                    stderr_write_in_progress.store(false, Ordering::Release);
-                }
-                write_result.context("failed to stream command log frame")?;
+                log_writer
+                    .send(log_frame)
+                    .await
+                    .context("failed to stream command log frame")?;
             }
         }
         Ok::<_, anyhow::Error>(())
@@ -1382,10 +1458,22 @@ async fn execute_external_command(
                 continue;
             }
             // Unknown types are silently ignored for forward compatibility.
-            if let Ok(CommandStdoutLine::Output(output)) =
-                serde_json::from_slice::<CommandStdoutLine>(trimmed)
-            {
-                last_output = Some(output.data);
+            match serde_json::from_slice::<CommandStdoutLine>(trimmed) {
+                Ok(CommandStdoutLine::Output(output)) => last_output = Some(output.data),
+                Ok(CommandStdoutLine::Item(item)) => {
+                    if let Some(item_sink) = &item_sink {
+                        let value = item.data.into();
+                        if let Some(schema) = &command.item_schema {
+                            validate_declared_schema(schema, &value)
+                                .await
+                                .context("stream item does not satisfy its declared schema")?;
+                        }
+                        item_sink.send(value).await.map_err(anyhow::Error::msg)?;
+                    }
+                }
+                Err(_) => {
+                    debug!("ignoring unrecognized command stdout line");
+                }
             }
         }
         Ok::<_, anyhow::Error>(last_output)
@@ -1438,18 +1526,12 @@ async fn execute_external_command(
         }
         CommandWait::Completed(Ok(Err(error))) => {
             terminate_command_child(&mut child, process_group).await;
-            if channel_write_in_progress.load(Ordering::Acquire) {
-                return Err(error).context(
-                    "command output handling ended during a partial log frame; closing channel",
-                );
-            }
+            debug!(?error, "command output handling failed");
             CommandExecution::Failed(format!("command output handling failed: {error:#}"))
         }
         CommandWait::Completed(Err(_)) => {
             terminate_command_child(&mut child, process_group).await;
-            if channel_write_in_progress.load(Ordering::Acquire) {
-                anyhow::bail!("command timed out during a partial log frame; closing channel");
-            }
+            debug!(timeout_secs, "device command timed out");
             CommandExecution::TimedOut(timeout_secs)
         }
     };
@@ -1711,6 +1793,86 @@ mod tests {
     use tokio::io::BufReader;
 
     use super::*;
+
+    /// Built-ins receive a sink only on opted-in interactive invocations, and
+    /// rejecting an oversized item leaves the channel usable for valid items.
+    #[tokio::test]
+    async fn builtin_items_require_interactive_opt_in_and_fit_the_frame_limit() {
+        let mut registry = CommandRegistry::default();
+        registry.register_builtin(
+            DeviceCommandDescriptor::new("test-stream".to_owned())
+                .with_stream(Some(DeviceCommandStream::new())),
+            Arc::new(|_, items| {
+                Box::pin(async move {
+                    let Some(items) = items else {
+                        return Ok(Some(json!("no stream")));
+                    };
+                    let too_large = json!("x".repeat(MAX_COMMAND_ITEM_FRAME_LEN));
+                    assert!(items.send(too_large).await.is_err());
+                    items.send(json!(null)).await?;
+                    items.send(json!({"reading": 42})).await?;
+                    Ok(Some(json!("streamed")))
+                })
+            }),
+        );
+
+        let (mut writer, mut reader) = tokio::io::duplex(MAX_COMMAND_ITEM_FRAME_LEN + 1024);
+        let frames = CommandFrameWriter::new(&mut writer);
+        let request = DeviceCommandInvokeData::new("test-stream".to_owned(), json!(null).into());
+        let ordinary = invoke_command(&registry, &request, Some(&frames), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            ordinary.output.map(serde_json::Value::from),
+            Some(json!("no stream"))
+        );
+
+        let request = request.with_stream_items(Some(true));
+        let fleet = invoke_registered_command(&registry, request.clone()).await;
+        assert_eq!(
+            fleet.output.map(serde_json::Value::from),
+            Some(json!("no stream"))
+        );
+
+        let result = invoke_command(&registry, &request, Some(&frames), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            result.output.map(serde_json::Value::from),
+            Some(json!("streamed"))
+        );
+        for expected in [json!(null), json!({"reading": 42})] {
+            let frame = read_command_frame::<DeviceCommandDeviceFrame>(&mut reader)
+                .await
+                .unwrap();
+            let DeviceCommandDeviceFrame::Item(item) = frame else {
+                panic!("expected an item frame");
+            };
+            assert_eq!(serde_json::Value::from(item.value), expected);
+        }
+    }
+
+    /// Cancelling a backpressured item cannot corrupt the stream with a later frame.
+    #[tokio::test]
+    async fn interrupted_item_prevents_further_frames() {
+        let (mut writer, mut reader) = tokio::io::duplex(8);
+        let frames = CommandFrameWriter::new(&mut writer);
+        let items = CommandItemSink(&frames);
+        {
+            let item = items.send(json!("first"));
+            tokio::pin!(item);
+            assert!(futures::poll!(&mut item).is_pending());
+        }
+        let mut data = [0; 8];
+        reader.read_exact(&mut data).await.unwrap();
+        assert_eq!(&data[4..], b"{\"ty");
+        let next_item = items.send(json!("second"));
+        tokio::pin!(next_item);
+        assert!(matches!(
+            futures::poll!(&mut next_item),
+            std::task::Poll::Ready(Err(_))
+        ));
+    }
 
     fn write_command_definition(
         directory: &Path,
@@ -2377,11 +2539,10 @@ mod tests {
         let request =
             DeviceCommandInvokeData::new("spawn".to_owned(), serde_json::Value::Null.into());
 
-        let mut sink = tokio::io::sink();
         let local_error = match execute_external_command(
             registry.get_loaded("spawn").unwrap(),
             &request,
-            &mut sink,
+            None,
             None,
         )
         .await

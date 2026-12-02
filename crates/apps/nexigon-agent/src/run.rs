@@ -774,7 +774,7 @@ fn command_registry(
                     .with_description(Some(command.description().into()))
                     .with_category(Some("Rugix Apps".into()))
                     .with_input(Some(AppCommand::input_schema().into())),
-                Arc::new(move |input| {
+                Arc::new(move |input, _items| {
                     let apps = apps.clone();
                     Box::pin(async move { apps.run_command(command, input).await.map(|()| None) })
                 }),
@@ -787,7 +787,7 @@ fn command_registry(
                 ))
                 .with_category(Some("Rugix Apps".into()))
                 .with_input(Some(crate::rugix_apps::logs::input_schema().into())),
-            Arc::new(|input| {
+            Arc::new(|input, _items| {
                 Box::pin(async move { crate::rugix_apps::logs::read_logs(input).await.map(Some) })
             }),
         );
@@ -797,7 +797,7 @@ fn command_registry(
 
 /// Handler of a command that requests a check of an integration.
 fn notify_handler(check_requested: Arc<Notify>) -> BuiltinHandler {
-    Arc::new(move |_| {
+    Arc::new(move |_, _items| {
         check_requested.notify_one();
         Box::pin(async { Ok(None) })
     })

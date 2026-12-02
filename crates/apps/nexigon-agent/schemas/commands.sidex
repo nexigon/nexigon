@@ -11,10 +11,18 @@ alias JsonValue: json
 variant CommandStdoutLine {
     /// Command output value.
     Output: CommandOutputLine,
+    /// One item for a requested live stream.
+    Item: CommandItemLine,
 }
 
 /// Command output line payload.
 record CommandOutputLine {
     /// The output data.
+    data: JsonValue,
+}
+
+/// Command stream item payload.
+record CommandItemLine {
+    /// The item data.
     data: JsonValue,
 }

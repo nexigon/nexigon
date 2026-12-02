@@ -832,6 +832,9 @@ record DeviceCommandInvokeData {
     input: JsonValue,
     /// Stream log output to Nexigon Hub during execution (defaults to false).
     stream_log?: bool,
+    /// Request output items for an interactive command that advertises a stream.
+    /// Defaults to false.
+    stream_items?: bool,
     /// Timeout in seconds.
     timeout_secs?: u32,
 }
@@ -843,6 +846,8 @@ record DeviceCommandInvokeData {
 variant DeviceCommandDeviceFrame {
     /// Diagnostic log lines from the command.
     Log: DeviceCommandLogData,
+    /// A streamed output item. Sent only when the invocation requests items.
+    Item: DeviceCommandItemData,
     /// Command finished executing.
     Done: DeviceCommandDoneData,
 }
@@ -852,6 +857,13 @@ variant DeviceCommandDeviceFrame {
 record DeviceCommandLogData {
     /// Lines of diagnostic output from the command.
     lines: [string],
+}
+
+/// One streamed command output item.
+#[unstable(feature = "device_commands")]
+record DeviceCommandItemData {
+    /// Item value. The encoded JSON frame is limited to 64 KiB.
+    value: JsonValue,
 }
 
 /// Command completion.

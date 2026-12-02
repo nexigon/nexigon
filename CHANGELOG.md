@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Agent
+
+- Stream JSON items from opted-in device commands during interactive
+  invocations. Closing the interactive connection cancels the command.
+
 ## 0.7.0 (2026-11-22)
 
 See the [release notes](releases/v0.7.0.md).

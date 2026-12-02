@@ -28,6 +28,10 @@ pub const MAX_TERMINAL_DATA_LEN: usize = 1024 * 1024;
 pub const MAX_TERMINAL_FRAME_LEN: usize = MAX_TERMINAL_DATA_LEN + 1;
 /// Maximum JSON payload carried by one command frame.
 pub const MAX_COMMAND_FRAME_LEN: usize = 16 * 1024 * 1024;
+/// Bytes in an application frame's big-endian length prefix.
+pub const FRAME_LENGTH_PREFIX_LEN: usize = size_of::<u32>();
+/// Maximum encoded JSON length of a streamed command item frame.
+pub const MAX_COMMAND_ITEM_FRAME_LEN: usize = 64 * 1024;
 /// Deadline for the rest of a frame after its first header byte arrives.
 pub const FRAME_READ_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -214,9 +218,17 @@ pub async fn write_terminal_exit(
 pub async fn read_command_frame<T: DeserializeOwned>(
     reader: &mut (impl AsyncRead + Unpin),
 ) -> Result<T, FrameError> {
+    let (frame, _) = read_command_frame_with_len(reader).await?;
+    Ok(frame)
+}
+
+/// Read a command frame and return its encoded JSON length, excluding the prefix.
+pub async fn read_command_frame_with_len<T: DeserializeOwned>(
+    reader: &mut (impl AsyncRead + Unpin),
+) -> Result<(T, usize), FrameError> {
     let len = read_length(reader, MAX_COMMAND_FRAME_LEN).await?;
     let data = read_payload(reader, len).await?;
-    Ok(serde_json::from_slice(&data)?)
+    Ok((serde_json::from_slice(&data)?, len))
 }
 
 /// Write one bounded length-prefixed JSON command frame.
@@ -224,11 +236,22 @@ pub async fn write_command_frame<T: Serialize>(
     writer: &mut (impl AsyncWrite + Unpin),
     frame: &T,
 ) -> Result<(), FrameError> {
+    write_bounded_command_frame(writer, frame, MAX_COMMAND_FRAME_LEN).await
+}
+
+/// Write a length-prefixed command frame with a JSON size limit no greater
+/// than `MAX_COMMAND_FRAME_LEN`.
+pub async fn write_bounded_command_frame<T: Serialize>(
+    writer: &mut (impl AsyncWrite + Unpin),
+    frame: &T,
+    limit: usize,
+) -> Result<(), FrameError> {
     let data = serde_json::to_vec(frame)?;
-    if data.len() > MAX_COMMAND_FRAME_LEN {
+    let limit = limit.min(MAX_COMMAND_FRAME_LEN);
+    if data.len() > limit {
         return Err(FrameError::TooLarge {
             actual: data.len(),
-            limit: MAX_COMMAND_FRAME_LEN,
+            limit,
         });
     }
     let len = u32::try_from(data.len()).expect("command frame limit fits in u32");
@@ -263,7 +286,7 @@ async fn read_length(
 ) -> Result<usize, FrameError> {
     // Waiting for the first byte is allowed so an idle interactive terminal remains
     // idle. Once a frame begins, every remaining read shares a strict deadline.
-    let mut bytes = [0; 4];
+    let mut bytes = [0; FRAME_LENGTH_PREFIX_LEN];
     reader.read_exact(&mut bytes[..1]).await?;
     read_exact_with_timeout(reader, &mut bytes[1..]).await?;
     let len = u32::from_be_bytes(bytes) as usize;

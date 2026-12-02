@@ -617,4 +617,13 @@ record DeviceCommandDescriptor {
     input?: JsonValue,
     /// JSON Schema for the command output.
     output?: JsonValue,
+    /// Live output capability for interactive invocations.
+    stream?: DeviceCommandStream,
+}
+
+/// Live output capability of a device command.
+#[unstable(feature = "device_commands")]
+record DeviceCommandStream {
+    /// JSON Schema for one streamed item.
+    item_schema?: JsonValue,
 }

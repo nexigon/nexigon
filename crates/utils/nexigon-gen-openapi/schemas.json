@@ -870,6 +870,21 @@
         "type": "object",
         "properties": {
           "type": {
+            "const": "Item"
+          },
+          "value": {
+            "$ref": "#/components/schemas/nexigon_api.json.JsonValue"
+          }
+        },
+        "required": [
+          "type",
+          "value"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "type": {
             "const": "Done"
           },
           "status": {
@@ -960,6 +975,9 @@
           "streamLog": {
             "type": "boolean"
           },
+          "streamItems": {
+            "type": "boolean"
+          },
           "timeoutSecs": {
             "type": "integer",
             "format": "uint32",
@@ -988,6 +1006,9 @@
       "streamLog": {
         "type": "boolean"
       },
+      "streamItems": {
+        "type": "boolean"
+      },
       "timeoutSecs": {
         "type": "integer",
         "format": "uint32",
@@ -998,6 +1019,19 @@
     "required": [
       "command",
       "input"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.devices.DeviceCommandItemData": {
+    "type": "object",
+    "description": "**Unstable (feature `device_commands`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nOne streamed command output item.",
+    "properties": {
+      "value": {
+        "$ref": "#/components/schemas/nexigon_api.json.JsonValue"
+      }
+    },
+    "required": [
+      "value"
     ],
     "unevaluatedProperties": false
   },
@@ -6958,6 +6992,9 @@
       },
       "output": {
         "$ref": "#/components/schemas/nexigon_api.json.JsonValue"
+      },
+      "stream": {
+        "$ref": "#/components/schemas/nexigon_api.properties.DeviceCommandStream"
       }
     },
     "required": [
@@ -6979,6 +7016,17 @@
     "required": [
       "commands"
     ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.properties.DeviceCommandStream": {
+    "type": "object",
+    "description": "**Unstable (feature `device_commands`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nLive output capability of a device command.",
+    "properties": {
+      "itemSchema": {
+        "$ref": "#/components/schemas/nexigon_api.json.JsonValue"
+      }
+    },
+    "required": [],
     "unevaluatedProperties": false
   },
   "nexigon_api.properties.DeviceHealth": {
