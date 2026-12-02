@@ -9,6 +9,7 @@ sidex::include_bundle!(
 );
 pub use generated::commands;
 pub use generated::config::*;
+pub use generated::firewall;
 pub use generated::operation_ledger;
 
 /// Default maximum number of simultaneously open multiplex channels.

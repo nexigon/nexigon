@@ -4,8 +4,14 @@ version = "1"
 description = "Definitions for Nexigon Agent."
 authors = ["Silitics GmbH <info@silitics.com>"]
 
+[dependencies]
+nexigon_api = { path = "../../libs/nexigon-api" }
+
 [backend.json-schema]
 
 [backend.rust]
 derive = ["Clone", "Debug"]
 plugins = ["builder", "serde"]
+
+[backend.rust.external]
+"nexigon_api" = "::nexigon_api::types"

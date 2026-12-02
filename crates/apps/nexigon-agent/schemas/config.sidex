@@ -1,3 +1,5 @@
+import ::nexigon_api::firewall::FirewallConfig
+
 /// Deployment token.
 #[rust(type = "nexigon_ids::ids::DeploymentToken")]
 #[json(type = "string")]
@@ -65,7 +67,7 @@ record Config {
     local_api?: LocalApiConfig,
     /// Pairing-key provisioning configuration.
     provisioning?: ProvisioningConfig,
-    /// Integrations with update systems on the device.
+    /// Integrations with update systems and the firewall of the device.
     integrations?: IntegrationsConfig,
 }
 
@@ -84,10 +86,11 @@ record SignerConfig {
     timeout_secs?: u64,
 }
 
-/// Integrations with update systems and service managers on the device.
+/// Integrations with update systems, service managers, and the firewall of the
+/// device.
 ///
-/// At most one system update integration may be enabled. App management and
-/// the systemd integration can be enabled alongside it.
+/// At most one system update integration may be enabled. App management, the
+/// systemd integration, and the firewall integration can be enabled alongside it.
 #[json(rename_all = "kebab-case")]
 record IntegrationsConfig {
     /// Rugix integration.
@@ -96,6 +99,8 @@ record IntegrationsConfig {
     rauc?: RaucIntegrationConfig,
     /// systemd integration.
     systemd?: SystemdIntegrationConfig,
+    /// Firewall integration.
+    firewall?: FirewallIntegrationConfig,
 }
 
 /// systemd integration.
@@ -121,6 +126,47 @@ record SystemdIntegrationConfig {
     /// The `nexigon.systemd.check` command requests an immediate check. State
     /// changes of units are reported as they happen.
     check_interval_secs?: u64,
+}
+
+/// Firewall integration.
+///
+/// The integration reports nftables and firewalld on the device in
+/// `dev.nexigon.firewall.status`. With `manage`, the agent also filters
+/// incoming connections in its own nftables table `inet nexigon` according to
+/// `dev.nexigon.firewall.config`. Managing the firewall requires the `nft`
+/// command, and reporting firewalld requires the `busctl` command of systemd.
+#[json(rename_all = "kebab-case")]
+record FirewallIntegrationConfig {
+    /// Whether the integration is enabled (defaults to false).
+    enabled?: bool,
+    /// Whether the agent manages the firewall (defaults to false).
+    ///
+    /// Run `nexigon-agent firewall restore` early during boot, before the
+    /// network is configured, so that the firewall applies from the start.
+    manage?: bool,
+    /// Rules that apply until the device first applies its configuration, for
+    /// example to allow pairing.
+    ///
+    /// Without rules, the firewall blocks every incoming connection until then,
+    /// apart from the traffic that it always accepts.
+    /// The rules apply again when the agent returns to pairing because its
+    /// provisioned credentials are gone.
+    initial?: FirewallConfig,
+    /// Defaults to which `dev.nexigon.firewall.config` applies.
+    ///
+    /// Without defaults, the firewall blocks every incoming connection that the
+    /// configuration does not allow, apart from the traffic that it always
+    /// accepts.
+    defaults?: FirewallConfig,
+    /// Seconds between checks of the configuration (defaults to 3600).
+    ///
+    /// The agent also checks when the `nexigon.firewall.check` command requests
+    /// it, which Nexigon Hub does when a user changes the configuration of the
+    /// device. The agent reports changes of the ruleset shortly after they
+    /// settle.
+    check_interval_secs?: u64,
+    /// Maximum random delay of scheduled checks in seconds (defaults to 300).
+    check_jitter_secs?: u64,
 }
 
 /// Rugix integration.

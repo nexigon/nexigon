@@ -140,6 +140,44 @@
         }
       ]
     },
+    "nexigon_agent.config.FirewallIntegrationConfig": {
+      "type": "object",
+      "description": "Firewall integration.\n\nThe integration reports nftables and firewalld on the device in\n`dev.nexigon.firewall.status`. With `manage`, the agent also filters\nincoming connections in its own nftables table `inet nexigon` according to\n`dev.nexigon.firewall.config`. Managing the firewall requires the `nft`\ncommand, and reporting firewalld requires the `busctl` command of systemd.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "manage": {
+          "type": "boolean"
+        },
+        "initial": {
+          "$ref": "#/$defs/nexigon_api.firewall.FirewallConfig"
+        },
+        "defaults": {
+          "$ref": "#/$defs/nexigon_api.firewall.FirewallConfig"
+        },
+        "check-interval-secs": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "pattern": "^[0-9]+$"
+        },
+        "check-jitter-secs": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "required": [],
+      "unevaluatedProperties": false
+    },
     "nexigon_agent.config.ForwardingConfig": {
       "type": "object",
       "description": "Additional TCP ports for CLI tunnels and Hub HTTP proxy access.",
@@ -162,7 +200,7 @@
     },
     "nexigon_agent.config.IntegrationsConfig": {
       "type": "object",
-      "description": "Integrations with update systems and service managers on the device.\n\nAt most one system update integration may be enabled. App management and\nthe systemd integration can be enabled alongside it.",
+      "description": "Integrations with update systems, service managers, and the firewall of the\ndevice.\n\nAt most one system update integration may be enabled. App management, the\nsystemd integration, and the firewall integration can be enabled alongside it.",
       "properties": {
         "rugix": {
           "$ref": "#/$defs/nexigon_agent.config.RugixIntegrationConfig"
@@ -172,6 +210,9 @@
         },
         "systemd": {
           "$ref": "#/$defs/nexigon_agent.config.SystemdIntegrationConfig"
+        },
+        "firewall": {
+          "$ref": "#/$defs/nexigon_agent.config.FirewallIntegrationConfig"
         }
       },
       "required": [],
@@ -526,6 +567,69 @@
           "type": "string"
         },
         "allowed-users": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [],
+      "unevaluatedProperties": false
+    },
+    "nexigon_api.firewall.FirewallConfig": {
+      "type": "object",
+      "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nFirewall configuration (`dev.nexigon.firewall.config`).\n\nDesired state of the firewall that the integration manages. The firewall\nblocks incoming connections unless a rule allows them, both to the device\nand to ports that containers publish on the device. It always allows\nloopback traffic, replies to connections of the device, DHCP replies, and\nthe ICMP messages that IPv4 and IPv6 need. It does not filter outgoing\nconnections.\n\nIntegrations apply the property to defaults built into the image as a JSON\nmerge patch (RFC 7396). Because rules are keyed by name, a profile or device\ncan add or change a single rule and remove one with `null`.\n\n[`FirewallStatus`] describes how the contract evolves.",
+      "properties": {
+        "formatVersion": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 4294967295,
+          "minimum": 0
+        },
+        "rules": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/nexigon_api.firewall.FirewallRule"
+          }
+        }
+      },
+      "required": [],
+      "unevaluatedProperties": false
+    },
+    "nexigon_api.firewall.FirewallPortRange": {
+      "type": "string",
+      "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nPort, such as `22`, or inclusive port range, such as `8000-8100`."
+    },
+    "nexigon_api.firewall.FirewallProtocol": {
+      "enum": [
+        "tcp",
+        "udp"
+      ],
+      "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nTransport protocol of a firewall rule."
+    },
+    "nexigon_api.firewall.FirewallRule": {
+      "type": "object",
+      "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nRule allowing incoming connections.\n\nA connection must match every condition that the rule sets.",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "protocol": {
+          "$ref": "#/$defs/nexigon_api.firewall.FirewallProtocol"
+        },
+        "ports": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nexigon_api.firewall.FirewallPortRange"
+          }
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "interfaces": {
           "type": "array",
           "items": {
             "type": "string"

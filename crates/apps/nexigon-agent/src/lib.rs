@@ -25,6 +25,10 @@
 //! With the systemd integration enabled, the agent manages systemd units. It keeps
 //! units in the desired state in `dev.nexigon.systemd.config`, reports their state in
 //! `dev.nexigon.systemd.status`, and offers commands to inspect and control them.
+//!
+//! With the firewall integration enabled, the agent reports the firewalls of the device
+//! in `dev.nexigon.firewall.status`. When it manages the firewall, it filters incoming
+//! connections according to `dev.nexigon.firewall.config`; see [`firewall`].
 
 use std::future::Future;
 use std::io::ErrorKind;
@@ -58,6 +62,7 @@ pub use nexigon_client::install_crypto_provider;
 mod bounded_output;
 pub mod config;
 pub mod device_api;
+pub mod firewall;
 pub mod handlers;
 mod hub_link;
 #[cfg(unix)]
@@ -521,6 +526,14 @@ pub(crate) async fn run_agent(
                     bail!(
                         "agent credentials are missing and provisioning is disabled; expected {}",
                         credentials_path(&config, &config_dir).display(),
+                    );
+                }
+                // A device whose credentials are gone must be pairable again,
+                // even if the firewall of its last configuration blocks pairing.
+                if let Err(error) = firewall::reset_for_pairing(&config, &config_dir).await {
+                    tracing::error!(
+                        error = format!("{error:#}"),
+                        "failed to apply the initial firewall rules"
                     );
                 }
                 let identity = load_device_identity(&config, &config_dir).await?;

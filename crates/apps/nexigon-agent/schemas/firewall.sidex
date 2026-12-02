@@ -1,0 +1,19 @@
+//! Persistent state of the firewall integration.
+
+import ::nexigon_api::firewall::FirewallConfig
+
+/// Configuration that the agent last applied to the firewall it manages and
+/// saved successfully.
+///
+/// Stored as `firewall.json` in the agent's data directory. `nexigon-agent
+/// firewall restore` applies it during boot, before the agent connects. Without
+/// it, the initial rules of the agent configuration apply.
+#[json(rename_all = "camelCase")]
+record FirewallState {
+    /// Effective configuration, including the defaults of the agent
+    /// configuration.
+    config: FirewallConfig,
+    /// Version of `dev.nexigon.firewall.config` from which the configuration
+    /// results.
+    config_version?: u64,
+}

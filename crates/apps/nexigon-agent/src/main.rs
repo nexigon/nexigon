@@ -83,6 +83,10 @@ async fn main() -> anyhow::Result<()> {
             let mut session = OneShot::open(&config_path).await?;
             run_events_cmd(&mut session.executor, &session.actor, cmd).await?;
         }
+        Cmd::Firewall(FirewallCmd::Restore) => {
+            let (config, config_dir) = nexigon_agent::load_config(&config_path).await?;
+            nexigon_agent::firewall::restore(&config, &config_dir).await?;
+        }
         Cmd::Repositories(cmd) => {
             let session = OneShot::open(&config_path).await?;
             // The repository commands are shared with Nexigon CLI and may invoke
@@ -368,9 +372,22 @@ enum Cmd {
     /// Events subcommand.
     #[clap(subcommand)]
     Events(EventsCmd),
+    /// Firewall subcommand.
+    #[clap(subcommand)]
+    Firewall(FirewallCmd),
     /// Repositories subcommand.
     #[clap(subcommand)]
     Repositories(RepositoriesCmd),
+}
+
+/// Firewall subcommand.
+#[derive(Debug, Parser)]
+enum FirewallCmd {
+    /// Apply the firewall rules that the agent applied last, or the initial
+    /// rules, to the firewall that the agent manages.
+    ///
+    /// Run it during boot, before the network is configured.
+    Restore,
 }
 
 /// Device subcommand.

@@ -1,0 +1,304 @@
+//! Firewall integration of Nexigon Agent.
+//!
+//! The integration reports the firewalls that it finds on a device in
+//! `dev.nexigon.firewall.status`. When it manages the firewall, it also filters
+//! incoming connections according to `dev.nexigon.firewall.config`, in an
+//! nftables table of its own.
+
+/// Firewall configuration (`dev.nexigon.firewall.config`).
+///
+/// Desired state of the firewall that the integration manages. The firewall
+/// blocks incoming connections unless a rule allows them, both to the device
+/// and to ports that containers publish on the device. It always allows
+/// loopback traffic, replies to connections of the device, DHCP replies, and
+/// the ICMP messages that IPv4 and IPv6 need. It does not filter outgoing
+/// connections.
+///
+/// Integrations apply the property to defaults built into the image as a JSON
+/// merge patch (RFC 7396). Because rules are keyed by name, a profile or device
+/// can add or change a single rule and remove one with `null`.
+///
+/// [`FirewallStatus`] describes how the contract evolves.
+#[group(name = "device")]
+#[rust(derive(PartialEq))]
+record FirewallConfig {
+    /// Format version of the property.
+    ///
+    /// Defaults to 1, the format that this version of the contract defines.
+    #[validate({ 1 <= _ }, message = "Format version must be at least 1.")]
+    format_version?: u32,
+    /// Rules allowing incoming connections, by name.
+    rules?: [string: FirewallRule],
+}
+
+/// Rule allowing incoming connections.
+///
+/// A connection must match every condition that the rule sets.
+#[group(name = "device")]
+#[rust(derive(PartialEq))]
+record FirewallRule {
+    /// Description of the rule, for example the service that it allows.
+    description?: string,
+    /// Transport protocol.
+    ///
+    /// Any protocol when absent, in which case the rule must not set `ports`.
+    protocol?: FirewallProtocol,
+    /// Destination ports, such as `22`, or port ranges, such as `8000-8100`.
+    ///
+    /// Any port when absent. For ports that containers publish, the ports on
+    /// the device apply.
+    ports?: [FirewallPortRange],
+    /// Source addresses, such as `192.168.1.10`, or networks in CIDR notation,
+    /// such as `192.168.1.0/24` or `fd00::/8`.
+    ///
+    /// Any source when absent.
+    sources?: [string],
+    /// Network interfaces on which connections arrive, such as `eth0`.
+    ///
+    /// A trailing `*` matches every interface whose name starts with the text
+    /// before it, such as `br-*`. Any interface when absent.
+    interfaces?: [string],
+}
+
+/// Transport protocol of a firewall rule.
+#[group(name = "device")]
+#[rust(derive(PartialEq))]
+#[json(tagged = externally, rename_all = "lowercase")]
+variant FirewallProtocol {
+    Tcp,
+    Udp,
+}
+
+/// Port, such as `22`, or inclusive port range, such as `8000-8100`.
+#[group(name = "device")]
+#[rust(derive(PartialEq))]
+#[validate(
+    { matches(_, "^[0-9]{1,5}(-[0-9]{1,5})?$") },
+    message = "Ports must be a number, such as 22, or a range, such as 8000-8100."
+)]
+wrapper FirewallPortRange: string
+
+/// Firewall status (`dev.nexigon.firewall.status`).
+///
+/// Firewalls of a device, published by the firewall integration. The
+/// integration updates the status when it changes.
+///
+/// Within a format version, the contract evolves compatibly. Later versions
+/// only add optional fields and variant cases. Readers ignore fields that they
+/// do not know and treat unknown cases as unknown. A change that readers of
+/// earlier versions must not interpret increments the format version of the
+/// property. An integration does not apply a configuration with a format
+/// version that it does not support and reports this in `last_error`.
+#[group(name = "device")]
+record FirewallStatus {
+    /// Format version of the property.
+    ///
+    /// Defaults to 1, the format that this version of the contract defines.
+    #[validate({ 1 <= _ }, message = "Format version must be at least 1.")]
+    format_version?: u32,
+    /// Firewall that the integration manages.
+    ///
+    /// Absent when the integration only reports the firewalls of the device.
+    managed?: FirewallManagedStatus,
+    /// nftables ruleset of the device.
+    ///
+    /// Absent when nftables is not installed.
+    nftables?: NftablesStatus,
+    /// firewalld on the device.
+    ///
+    /// Absent when firewalld is not installed.
+    firewalld?: FirewalldStatus,
+}
+
+/// Status of the firewall that the integration manages.
+#[group(name = "device")]
+record FirewallManagedStatus {
+    /// Origin of the rules that the firewall applies.
+    origin: FirewallRulesOrigin,
+    /// Effective configuration of the firewall, including the defaults of the
+    /// image.
+    config: FirewallConfig,
+    /// Version of the `dev.nexigon.firewall.config` property from which
+    /// `config` results.
+    ///
+    /// Absent when the property does not exist.
+    config_version?: u64,
+    /// Why the integration failed to apply or save the configuration or to
+    /// restore the firewall, if it failed.
+    ///
+    /// When the integration rejects a configuration, the firewall keeps
+    /// applying `config`.
+    last_error?: string,
+}
+
+/// Origin of the rules of the managed firewall.
+#[group(name = "device")]
+#[json(tagged = externally, rename_all = "kebab-case")]
+variant FirewallRulesOrigin {
+    /// Rules of the image that apply until the device first applies its
+    /// configuration, for example to allow pairing.
+    Initial,
+    /// The device's configuration, applied to the defaults of the image.
+    Configured,
+    /// Origin that a later version defines.
+    #[json(fallback)]
+    Other: string,
+}
+
+/// nftables ruleset of a device.
+#[group(name = "device")]
+record NftablesStatus {
+    /// Tables of the ruleset.
+    tables: [NftablesTable],
+    /// Why the integration cannot read the ruleset, if it cannot.
+    error?: string,
+}
+
+/// nftables table.
+#[group(name = "device")]
+record NftablesTable {
+    /// Address family, such as `inet` or `ip`.
+    family: string,
+    /// Name of the table.
+    name: string,
+    /// Software that the table most likely belongs to.
+    owner: NftablesTableOwner,
+    /// Chains of the table.
+    chains: [NftablesChain],
+}
+
+/// Software that an nftables table belongs to.
+#[group(name = "device")]
+#[json(tagged = externally, rename_all = "kebab-case")]
+variant NftablesTableOwner {
+    /// The firewall that the integration manages.
+    Nexigon,
+    /// firewalld.
+    Firewalld,
+    /// Docker.
+    Docker,
+    /// iptables rules that the nftables backend of iptables stores.
+    Iptables,
+    /// Software that the integration does not recognize.
+    Unknown,
+    /// Owner that a later version defines.
+    #[json(fallback)]
+    Other: string,
+}
+
+/// nftables chain.
+#[group(name = "device")]
+record NftablesChain {
+    /// Name of the chain.
+    name: string,
+    /// Hook of a base chain, such as `input` or `forward`.
+    ///
+    /// Absent for regular chains, which only other chains jump to.
+    hook?: string,
+    /// Priority of a base chain. Lower priorities run first.
+    priority?: i32,
+    /// Verdict of a base chain for packets that no rule decides, such as
+    /// `accept` or `drop`.
+    policy?: string,
+    /// Number of rules.
+    rules: u32,
+}
+
+/// firewalld on a device.
+#[group(name = "device")]
+record FirewalldStatus {
+    /// Whether firewalld runs.
+    running: bool,
+    /// Version of firewalld.
+    version?: string,
+    /// Zone of interfaces that no other zone lists.
+    default_zone?: string,
+    /// Zones with interfaces or sources, and the default zone.
+    zones: [FirewalldZone],
+    /// Policies that apply between zones.
+    policies: [FirewalldPolicy],
+    /// Rules of the managed firewall whose ports a firewalld zone does not
+    /// allow.
+    ///
+    /// Connections must pass both firewalls, so firewalld must also allow
+    /// them. The check compares the ports and services of the zones that
+    /// apply to the interfaces of a rule. It does not check interface
+    /// patterns, zones with rich rules, zones selected by source address, and
+    /// policies.
+    conflicts: [FirewalldConflict],
+    /// Why the integration cannot read firewalld, if it cannot.
+    error?: string,
+}
+
+/// firewalld zone.
+#[group(name = "device")]
+record FirewalldZone {
+    /// Name of the zone.
+    name: string,
+    /// Verdict for connections that the zone does not allow, such as
+    /// `default`, `ACCEPT`, `DROP`, or `%%REJECT%%`.
+    target: string,
+    /// Interfaces that the zone applies to.
+    interfaces: [string],
+    /// Source addresses and networks that the zone applies to.
+    sources: [string],
+    /// Services that the zone allows.
+    services: [FirewalldService],
+    /// Ports that the zone allows, such as `6947/tcp`.
+    ports: [string],
+    /// Rich rules of the zone.
+    rich_rules: [string],
+}
+
+/// firewalld service.
+#[group(name = "device")]
+record FirewalldService {
+    /// Name of the service.
+    name: string,
+    /// Ports of the service, such as `22/tcp`.
+    ports: [string],
+}
+
+/// firewalld policy.
+#[group(name = "device")]
+record FirewalldPolicy {
+    /// Name of the policy.
+    name: string,
+    /// Verdict for connections that the policy does not allow, such as
+    /// `CONTINUE`, `ACCEPT`, or `DROP`.
+    target: string,
+    /// Zones from which connections come, such as `ANY` or `HOST`.
+    ingress_zones: [string],
+    /// Zones to which connections go.
+    egress_zones: [string],
+    /// Services that the policy allows.
+    services: [FirewalldService],
+    /// Ports that the policy allows.
+    ports: [string],
+    /// Rich rules of the policy.
+    rich_rules: [string],
+}
+
+/// Rule of the managed firewall with ports that a firewalld zone does not
+/// allow.
+#[group(name = "device")]
+record FirewalldConflict {
+    /// Name of the rule.
+    rule: string,
+    /// Zone that blocks connections that the rule allows.
+    zone: string,
+    /// Ports that the zone blocks, such as `22/tcp`.
+    ///
+    /// Empty when the rule allows every protocol, which a zone only allows
+    /// entirely with the target `ACCEPT`. The zone may still allow some of the
+    /// connections.
+    ports: [string],
+}
+
+/// Output of the `nexigon.firewall.dump` command.
+record FirewallDump {
+    /// Complete nftables ruleset in the format of `nft list ruleset`.
+    nftables?: string,
+    /// Why the integration cannot read the ruleset, if it cannot.
+    error?: string,
+}

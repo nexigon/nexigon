@@ -20,6 +20,25 @@
   `deny` hides units by name or pattern, and the Agent does not change the unit
   in which it runs. The integration replaces the script-based commands of the
   `nexigon-systemd` recipes.
+- Add the firewall integration, enabled with `enabled = true` in
+  `[integrations.firewall]`. The
+  Agent reports the firewalls of the device in `dev.nexigon.firewall.status`:
+  the tables of the nftables ruleset, attributed to Nexigon, firewalld,
+  Docker, or iptables, and the zones and policies of firewalld, which it reads
+  with `busctl`. With `manage = true`, the Agent also blocks incoming
+  connections in its own nftables table `inet nexigon` unless a rule of
+  `dev.nexigon.firewall.config` allows them, both to the device and to ports
+  that containers publish. The property applies to `defaults` in the
+  integration configuration as a JSON merge patch. Until the device first
+  applies its configuration, the `initial` rules apply, for example to allow
+  pairing, and they apply again when the Agent returns to provisioning. The
+  Agent restores its table when it is missing or its chains no longer have the
+  expected number of rules, and reports the rules whose ports a firewalld zone
+  blocks as conflicts. The `nexigon.firewall.check` command requests an
+  immediate check, and `nexigon.firewall.dump` returns the complete ruleset.
+- Add `nexigon-agent firewall restore`, which applies the rules that the Agent
+  applied last, or the initial rules. Run it from a boot service before the
+  network is configured.
 
 ## 0.7.0 (2026-11-22)
 

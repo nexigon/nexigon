@@ -12344,6 +12344,436 @@
           }
         ]
       },
+      "nexigon_api.firewall.FirewallConfig": {
+        "type": "object",
+        "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nFirewall configuration (`dev.nexigon.firewall.config`).\n\nDesired state of the firewall that the integration manages. The firewall\nblocks incoming connections unless a rule allows them, both to the device\nand to ports that containers publish on the device. It always allows\nloopback traffic, replies to connections of the device, DHCP replies, and\nthe ICMP messages that IPv4 and IPv6 need. It does not filter outgoing\nconnections.\n\nIntegrations apply the property to defaults built into the image as a JSON\nmerge patch (RFC 7396). Because rules are keyed by name, a profile or device\ncan add or change a single rule and remove one with `null`.\n\n[`FirewallStatus`] describes how the contract evolves.",
+        "properties": {
+          "formatVersion": {
+            "type": "integer",
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0
+          },
+          "rules": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/nexigon_api.firewall.FirewallRule"
+            }
+          }
+        },
+        "required": [],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.firewall.FirewallDump": {
+        "type": "object",
+        "description": "Output of the `nexigon.firewall.dump` command.",
+        "properties": {
+          "nftables": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.firewall.FirewallManagedStatus": {
+        "type": "object",
+        "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nStatus of the firewall that the integration manages.",
+        "properties": {
+          "origin": {
+            "$ref": "#/components/schemas/nexigon_api.firewall.FirewallRulesOrigin"
+          },
+          "config": {
+            "$ref": "#/components/schemas/nexigon_api.firewall.FirewallConfig"
+          },
+          "configVersion": {
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "pattern": "^[0-9]+$"
+          },
+          "lastError": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "origin",
+          "config"
+        ],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.firewall.FirewallPortRange": {
+        "type": "string",
+        "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nPort, such as `22`, or inclusive port range, such as `8000-8100`."
+      },
+      "nexigon_api.firewall.FirewallProtocol": {
+        "enum": [
+          "tcp",
+          "udp"
+        ],
+        "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nTransport protocol of a firewall rule."
+      },
+      "nexigon_api.firewall.FirewallRule": {
+        "type": "object",
+        "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nRule allowing incoming connections.\n\nA connection must match every condition that the rule sets.",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "protocol": {
+            "$ref": "#/components/schemas/nexigon_api.firewall.FirewallProtocol"
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/nexigon_api.firewall.FirewallPortRange"
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "interfaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.firewall.FirewallRulesOrigin": {
+        "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nOrigin of the rules of the managed firewall.",
+        "anyOf": [
+          {
+            "enum": [
+              "initial",
+              "configured"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "nexigon_api.firewall.FirewallStatus": {
+        "type": "object",
+        "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nFirewall status (`dev.nexigon.firewall.status`).\n\nFirewalls of a device, published by the firewall integration. The\nintegration updates the status when it changes.\n\nWithin a format version, the contract evolves compatibly. Later versions\nonly add optional fields and variant cases. Readers ignore fields that they\ndo not know and treat unknown cases as unknown. A change that readers of\nearlier versions must not interpret increments the format version of the\nproperty. An integration does not apply a configuration with a format\nversion that it does not support and reports this in `last_error`.",
+        "properties": {
+          "formatVersion": {
+            "type": "integer",
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0
+          },
+          "managed": {
+            "$ref": "#/components/schemas/nexigon_api.firewall.FirewallManagedStatus"
+          },
+          "nftables": {
+            "$ref": "#/components/schemas/nexigon_api.firewall.NftablesStatus"
+          },
+          "firewalld": {
+            "$ref": "#/components/schemas/nexigon_api.firewall.FirewalldStatus"
+          }
+        },
+        "required": [],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.firewall.FirewalldConflict": {
+        "type": "object",
+        "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nRule of the managed firewall with ports that a firewalld zone does not\nallow.",
+        "properties": {
+          "rule": {
+            "type": "string"
+          },
+          "zone": {
+            "type": "string"
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "rule",
+          "zone",
+          "ports"
+        ],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.firewall.FirewalldPolicy": {
+        "type": "object",
+        "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nfirewalld policy.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "ingressZones": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "egressZones": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/nexigon_api.firewall.FirewalldService"
+            }
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "richRules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "target",
+          "ingressZones",
+          "egressZones",
+          "services",
+          "ports",
+          "richRules"
+        ],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.firewall.FirewalldService": {
+        "type": "object",
+        "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nfirewalld service.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "ports"
+        ],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.firewall.FirewalldStatus": {
+        "type": "object",
+        "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nfirewalld on a device.",
+        "properties": {
+          "running": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          },
+          "defaultZone": {
+            "type": "string"
+          },
+          "zones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/nexigon_api.firewall.FirewalldZone"
+            }
+          },
+          "policies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/nexigon_api.firewall.FirewalldPolicy"
+            }
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/nexigon_api.firewall.FirewalldConflict"
+            }
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "running",
+          "zones",
+          "policies",
+          "conflicts"
+        ],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.firewall.FirewalldZone": {
+        "type": "object",
+        "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nfirewalld zone.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "interfaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/nexigon_api.firewall.FirewalldService"
+            }
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "richRules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "target",
+          "interfaces",
+          "sources",
+          "services",
+          "ports",
+          "richRules"
+        ],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.firewall.NftablesChain": {
+        "type": "object",
+        "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nnftables chain.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "hook": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": -2147483648
+          },
+          "policy": {
+            "type": "string"
+          },
+          "rules": {
+            "type": "integer",
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0
+          }
+        },
+        "required": [
+          "name",
+          "rules"
+        ],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.firewall.NftablesStatus": {
+        "type": "object",
+        "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nnftables ruleset of a device.",
+        "properties": {
+          "tables": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/nexigon_api.firewall.NftablesTable"
+            }
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tables"
+        ],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.firewall.NftablesTable": {
+        "type": "object",
+        "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nnftables table.",
+        "properties": {
+          "family": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/nexigon_api.firewall.NftablesTableOwner"
+          },
+          "chains": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/nexigon_api.firewall.NftablesChain"
+            }
+          }
+        },
+        "required": [
+          "family",
+          "name",
+          "owner",
+          "chains"
+        ],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.firewall.NftablesTableOwner": {
+        "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nSoftware that an nftables table belongs to.",
+        "anyOf": [
+          {
+            "enum": [
+              "nexigon",
+              "firewalld",
+              "docker",
+              "iptables",
+              "unknown"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
       "nexigon_api.fleet.CancelFleetOperationAction": {
         "type": "object",
         "properties": {

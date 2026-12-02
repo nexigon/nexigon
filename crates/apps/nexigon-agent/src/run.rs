@@ -294,9 +294,11 @@ pub(crate) async fn run_sessions(
         })
     });
     let mut app_updates = crate::rugix_apps::settings(&config);
+    let mut firewall = crate::firewall::settings(&config, config_dir);
     // Serializes changes of the device between the integrations.
     let device_lock = Arc::new(Mutex::new(()));
     let check_requested = Arc::new(Notify::new());
+    let firewall_check_requested = Arc::new(Notify::new());
     let app_control = AppControl::new(device_lock.clone());
     let mut systemd = crate::systemd::settings(&config).map(SystemdControl::new);
     let command_registry = command_registry(
@@ -304,6 +306,7 @@ pub(crate) async fn run_sessions(
         system_updates.is_some().then(|| check_requested.clone()),
         app_updates.is_some().then(|| app_control.clone()),
         systemd.as_ref(),
+        firewall.is_some().then(|| firewall_check_requested.clone()),
     );
     let command_slots = command_slots();
     let endpoints = SessionEndpoints {
@@ -469,7 +472,19 @@ pub(crate) async fn run_sessions(
                     tokio::spawn(crate::systemd::run(
                         control,
                         link.clone(),
+                        session_device_id.clone(),
+                        stopping.clone(),
+                    )),
+                ));
+            }
+            if let Some(settings) = firewall.take() {
+                integrations.push((
+                    "firewall integration",
+                    tokio::spawn(crate::firewall::run(
+                        settings,
+                        link.clone(),
                         session_device_id,
+                        firewall_check_requested.clone(),
                         stopping.clone(),
                     )),
                 ));
@@ -753,10 +768,16 @@ fn command_registry(
     system_update_check: Option<Arc<Notify>>,
     apps: Option<AppControl>,
     systemd: Option<&SystemdControl>,
+    firewall_check: Option<Arc<Notify>>,
 ) -> Option<Arc<CommandRegistry>> {
     let commands = config.commands.as_ref();
     let custom_commands = commands.and_then(|h| h.enabled).unwrap_or(false);
-    if !custom_commands && system_update_check.is_none() && apps.is_none() && systemd.is_none() {
+    if !custom_commands
+        && system_update_check.is_none()
+        && apps.is_none()
+        && systemd.is_none()
+        && firewall_check.is_none()
+    {
         return None;
     }
     let mut registry = if custom_commands {
@@ -809,6 +830,26 @@ fn command_registry(
     }
     if let Some(systemd) = systemd {
         crate::systemd::commands::register(&mut registry, systemd);
+    }
+    if let Some(check_requested) = firewall_check {
+        registry.register_builtin(
+            DeviceCommandDescriptor::new(crate::firewall::CHECK_COMMAND)
+                .with_description(Some("Request an immediate firewall check.".into()))
+                .with_category(Some("Firewall".into())),
+            notify_handler(check_requested),
+        );
+        registry.register_builtin(
+            DeviceCommandDescriptor::new(crate::firewall::DUMP_COMMAND)
+                .with_description(Some("Get the complete nftables ruleset.".into()))
+                .with_category(Some("Firewall".into())),
+            Arc::new(|_, _items| {
+                Box::pin(async move {
+                    serde_json::to_value(crate::firewall::dump().await)
+                        .map(Some)
+                        .map_err(|error| error.to_string())
+                })
+            }),
+        );
     }
     Some(Arc::new(registry))
 }
@@ -1218,6 +1259,7 @@ mod tests {
             config,
             system_updates.then(|| Arc::new(Notify::new())),
             apps.then(AppControl::default),
+            None,
             None,
         )?;
         Some(
