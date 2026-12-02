@@ -84,16 +84,43 @@ record SignerConfig {
     timeout_secs?: u64,
 }
 
-/// Integrations with update systems on the device.
+/// Integrations with update systems and service managers on the device.
 ///
-/// At most one system update integration may be enabled. App management can be
-/// enabled alongside it.
+/// At most one system update integration may be enabled. App management and
+/// the systemd integration can be enabled alongside it.
 #[json(rename_all = "kebab-case")]
 record IntegrationsConfig {
     /// Rugix integration.
     rugix?: RugixIntegrationConfig,
     /// RAUC integration.
     rauc?: RaucIntegrationConfig,
+    /// systemd integration.
+    systemd?: SystemdIntegrationConfig,
+}
+
+/// systemd integration.
+///
+/// The agent manages systemd units through the system bus: it keeps units in
+/// the desired state in `dev.nexigon.systemd.config`, reports their state in
+/// `dev.nexigon.systemd.status`, and offers commands that list, inspect, start,
+/// stop, restart, and reload units and read their logs with `journalctl`. The
+/// agent does not change the unit in which it runs.
+#[json(rename_all = "kebab-case")]
+record SystemdIntegrationConfig {
+    /// Whether the systemd integration is enabled (defaults to false).
+    enabled?: bool,
+    /// Units to which the integration denies access.
+    ///
+    /// Each entry is a unit name, such as `sshd.service`, or a pattern in which
+    /// `*` matches any sequence of characters and `?` matches one character,
+    /// such as `getty@*.service`. The integration neither reports the state of
+    /// matching units nor changes them, and it does not return their logs.
+    deny?: [string],
+    /// Seconds between checks of the desired state (defaults to 300).
+    ///
+    /// The `nexigon.systemd.check` command requests an immediate check. State
+    /// changes of units are reported as they happen.
+    check_interval_secs?: u64,
 }
 
 /// Rugix integration.

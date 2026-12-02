@@ -162,13 +162,16 @@
     },
     "nexigon_agent.config.IntegrationsConfig": {
       "type": "object",
-      "description": "Integrations with update systems on the device.\n\nAt most one system update integration may be enabled. App management can be\nenabled alongside it.",
+      "description": "Integrations with update systems and service managers on the device.\n\nAt most one system update integration may be enabled. App management and\nthe systemd integration can be enabled alongside it.",
       "properties": {
         "rugix": {
           "$ref": "#/$defs/nexigon_agent.config.RugixIntegrationConfig"
         },
         "rauc": {
           "$ref": "#/$defs/nexigon_agent.config.RaucIntegrationConfig"
+        },
+        "systemd": {
+          "$ref": "#/$defs/nexigon_agent.config.SystemdIntegrationConfig"
         }
       },
       "required": [],
@@ -466,6 +469,32 @@
       "required": [
         "script"
       ],
+      "unevaluatedProperties": false
+    },
+    "nexigon_agent.config.SystemdIntegrationConfig": {
+      "type": "object",
+      "description": "systemd integration.\n\nThe agent manages systemd units through the system bus: it keeps units in\nthe desired state in `dev.nexigon.systemd.config`, reports their state in\n`dev.nexigon.systemd.status`, and offers commands that list, inspect, start,\nstop, restart, and reload units and read their logs with `journalctl`. The\nagent does not change the unit in which it runs.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "deny": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "check-interval-secs": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "required": [],
       "unevaluatedProperties": false
     },
     "nexigon_agent.config.TcpPort": {

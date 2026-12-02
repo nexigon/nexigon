@@ -42,6 +42,10 @@ tracing = "0.1"
 url = { version = "2.5", features = ["serde"] }
 urlencoding = "2.1"
 x509-cert = "0.2"
+zbus = { version = "6.6", default-features = false, features = [
+    "tokio",
+    "proxy",
+] }
 
 # In-House Crates
 reportify = { git = "https://github.com/silitics/si-rust-libs.git" }

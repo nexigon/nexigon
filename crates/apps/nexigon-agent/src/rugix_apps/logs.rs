@@ -14,6 +14,10 @@ use serde_json::json;
 
 use super::commands::check_app_name;
 use super::rugix::RugixApps;
+use crate::bounded_output::MAX_OUTPUT_BYTES;
+use crate::bounded_output::cut;
+use crate::bounded_output::json_size;
+use crate::bounded_output::keep_recent;
 
 /// Device command that returns the most recent log records of an app.
 pub(crate) const LOGS_COMMAND: &str = "nexigon.rugix-apps.logs";
@@ -23,9 +27,6 @@ const DEFAULT_LINES: u32 = 100;
 /// Maximum number of records that the command requests, which bounds the work
 /// of Rugix Ctrl and the memory of the agent.
 const MAX_LINES: u32 = 1000;
-/// Maximum size of the output as compact JSON, the default limit of Nexigon
-/// Hub for the output of an operation's command step.
-const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 /// Length after which the command cuts a message.
 const MAX_MESSAGE_BYTES: usize = 2 * 1024;
 /// Size of a record as compact JSON above which the command drops its fields.
@@ -77,22 +78,10 @@ struct Input {
 /// Keep the most recent records that fit into `max_bytes` as compact JSON,
 /// after cutting messages and dropping the fields of large records.
 fn bound_logs(records: Vec<RugixAppLogRecord>, max_bytes: usize) -> RugixAppLogs {
-    let total = records.len();
     // Reserve the space of the largest count of omitted records.
-    let mut size = json_size(&RugixAppLogs::new(Vec::new().into()).with_omitted(Some(u32::MAX)));
-    let mut kept = Vec::new();
-    for record in records.into_iter().rev() {
-        let record = shrink_record(record);
-        // Records after the first one are preceded by a comma.
-        let record_size = json_size(&record) + usize::from(!kept.is_empty());
-        if size + record_size > max_bytes {
-            break;
-        }
-        size += record_size;
-        kept.push(record);
-    }
-    kept.reverse();
-    let omitted = total - kept.len();
+    let reserved = json_size(&RugixAppLogs::new(Vec::new().into()).with_omitted(Some(u32::MAX)));
+    let records = records.into_iter().map(shrink_record).collect();
+    let (kept, omitted) = keep_recent(records, reserved, max_bytes);
     RugixAppLogs::new(kept.into()).with_omitted(
         (omitted > 0).then(|| u32::try_from(omitted).expect("at most `MAX_LINES` records")),
     )
@@ -100,9 +89,8 @@ fn bound_logs(records: Vec<RugixAppLogRecord>, max_bytes: usize) -> RugixAppLogs
 
 /// Cut the message of a record and drop its fields if it is still large.
 fn shrink_record(mut record: RugixAppLogRecord) -> RugixAppLogRecord {
-    if record.message.len() > MAX_MESSAGE_BYTES {
-        let end = record.message.floor_char_boundary(MAX_MESSAGE_BYTES);
-        record.message = record.message[..end].into();
+    if let Some(message) = cut(&record.message, MAX_MESSAGE_BYTES) {
+        record.message = message.into();
         record.truncated = Some(true);
     }
     if record.fields.is_some() && json_size(&record) > MAX_RECORD_BYTES {
@@ -110,13 +98,6 @@ fn shrink_record(mut record: RugixAppLogRecord) -> RugixAppLogRecord {
         record.truncated = Some(true);
     }
     record
-}
-
-/// Size of a value as compact JSON.
-fn json_size(value: &impl serde::Serialize) -> usize {
-    serde_json::to_vec(value)
-        .expect("log records serialize to JSON")
-        .len()
 }
 
 #[cfg(test)]

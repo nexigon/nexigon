@@ -19943,6 +19943,490 @@
         ],
         "unevaluatedProperties": false
       },
+      "nexigon_api.systemd.SystemdActiveState": {
+        "description": "High-level activation state of a unit.",
+        "anyOf": [
+          {
+            "enum": [
+              "active",
+              "reloading",
+              "inactive",
+              "failed",
+              "activating",
+              "deactivating",
+              "maintenance",
+              "refreshing"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "nexigon_api.systemd.SystemdConfig": {
+        "type": "object",
+        "description": "systemd configuration (`dev.nexigon.systemd.config`).\n\nDesired state of systemd units on a device. The integration keeps each unit\nlisted in `units` in its desired state: it starts a unit that should run and\nis `inactive` or `failed`, and stops a unit that should not run and is\n`active`, `activating`, `reloading`, or `refreshing`. It checks the units\nwhen the agent starts, when the `nexigon.systemd.check` command requests a\ncheck, and periodically. Removing a unit from `units` ends its management\nwithout changing it.\n\nDesired states do not change whether a unit starts at boot. A unit that\nshould be stopped but starts at boot runs until the integration's first\ncheck after the boot.\n\n[`SystemdStatus`] describes how the contract evolves.",
+        "properties": {
+          "formatVersion": {
+            "type": "integer",
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0
+          },
+          "units": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/nexigon_api.systemd.SystemdUnitConfig"
+            }
+          }
+        },
+        "required": [],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.systemd.SystemdLoadState": {
+        "description": "Whether systemd loaded the configuration of a unit.",
+        "anyOf": [
+          {
+            "enum": [
+              "loaded",
+              "not-found",
+              "bad-setting",
+              "error",
+              "masked"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "nexigon_api.systemd.SystemdLogPriority": {
+        "enum": [
+          "emergency",
+          "alert",
+          "critical",
+          "error",
+          "warning",
+          "notice",
+          "info",
+          "debug"
+        ],
+        "description": "Priority of a journal record."
+      },
+      "nexigon_api.systemd.SystemdLogRecord": {
+        "type": "object",
+        "description": "Journal record of a unit.",
+        "properties": {
+          "timestamp": {
+            "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+          },
+          "priority": {
+            "$ref": "#/components/schemas/nexigon_api.systemd.SystemdLogPriority"
+          },
+          "identifier": {
+            "type": "string"
+          },
+          "pid": {
+            "type": "integer",
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0
+          },
+          "message": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.systemd.SystemdLogsInput": {
+        "type": "object",
+        "description": "Input of the `nexigon.systemd.logs` command.\n\nAn interactive invocation that requests a stream follows the journal: it\nreceives each record as a [`SystemdLogRecord`] item, first the most recent\n`lines` records and then every new one, until it ends.",
+        "properties": {
+          "unit": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "integer",
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0
+          }
+        },
+        "required": [
+          "unit"
+        ],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.systemd.SystemdManagedUnitStatus": {
+        "type": "object",
+        "description": "Status of a managed unit.",
+        "properties": {
+          "desired": {
+            "$ref": "#/components/schemas/nexigon_api.systemd.SystemdUnitDesiredState"
+          },
+          "load": {
+            "$ref": "#/components/schemas/nexigon_api.systemd.SystemdLoadState"
+          },
+          "active": {
+            "$ref": "#/components/schemas/nexigon_api.systemd.SystemdActiveState"
+          },
+          "sub": {
+            "type": "string"
+          },
+          "error": {
+            "$ref": "#/components/schemas/nexigon_api.systemd.SystemdUnitError"
+          }
+        },
+        "required": [
+          "desired"
+        ],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.systemd.SystemdServiceInfo": {
+        "type": "object",
+        "description": "State of a service unit.",
+        "properties": {
+          "mainPid": {
+            "type": "integer",
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0
+          },
+          "memoryBytes": {
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "pattern": "^[0-9]+$"
+          },
+          "restarts": {
+            "type": "integer",
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0
+          },
+          "result": {
+            "type": "string"
+          },
+          "exitStatus": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": -2147483648
+          }
+        },
+        "required": [],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.systemd.SystemdStatus": {
+        "type": "object",
+        "description": "systemd status (`dev.nexigon.systemd.status`).\n\nState of the units on a device, published by the systemd integration\nwhen it changes. systemd announces changes of units, and the integration\nalso refreshes the status at each check of the desired states.\n\nWithin a format version, the contract evolves compatibly. Later versions\nonly add optional fields, states, and codes. Readers ignore fields that they\ndo not know and treat unknown states and codes as unknown. A change that\nreaders of earlier versions must not interpret increments the format version\nof the property. An integration does not apply a configuration with a\nformat version that it does not support and reports why in `last_error`.",
+        "properties": {
+          "formatVersion": {
+            "type": "integer",
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0
+          },
+          "configVersion": {
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "pattern": "^[0-9]+$"
+          },
+          "lastError": {
+            "type": "string"
+          },
+          "systemdVersion": {
+            "type": "string"
+          },
+          "systemState": {
+            "$ref": "#/components/schemas/nexigon_api.systemd.SystemdSystemState"
+          },
+          "failedUnits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/nexigon_api.systemd.SystemdUnitState"
+            }
+          },
+          "managedUnits": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/nexigon_api.systemd.SystemdManagedUnitStatus"
+            }
+          }
+        },
+        "required": [
+          "failedUnits",
+          "managedUnits"
+        ],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.systemd.SystemdSystemState": {
+        "description": "Overall state of a system, as systemd reports it.",
+        "anyOf": [
+          {
+            "enum": [
+              "initializing",
+              "starting",
+              "running",
+              "degraded",
+              "maintenance",
+              "stopping"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "nexigon_api.systemd.SystemdTimerInfo": {
+        "type": "object",
+        "description": "Schedule of a timer unit.",
+        "properties": {
+          "unit": {
+            "type": "string"
+          },
+          "nextElapseAt": {
+            "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+          },
+          "lastTriggerAt": {
+            "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+          }
+        },
+        "required": [],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.systemd.SystemdUnitConfig": {
+        "type": "object",
+        "description": "Desired state of a managed unit.",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/nexigon_api.systemd.SystemdUnitDesiredState"
+          }
+        },
+        "required": [],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.systemd.SystemdUnitDesiredState": {
+        "description": "Desired state of a managed unit.",
+        "anyOf": [
+          {
+            "enum": [
+              "running",
+              "stopped"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "nexigon_api.systemd.SystemdUnitDetails": {
+        "type": "object",
+        "description": "Output of the `nexigon.systemd.get-unit` command.",
+        "properties": {
+          "unit": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "load": {
+            "$ref": "#/components/schemas/nexigon_api.systemd.SystemdLoadState"
+          },
+          "active": {
+            "$ref": "#/components/schemas/nexigon_api.systemd.SystemdActiveState"
+          },
+          "sub": {
+            "type": "string"
+          },
+          "unitFileState": {
+            "type": "string"
+          },
+          "fragmentPath": {
+            "type": "string"
+          },
+          "stateChangedAt": {
+            "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+          },
+          "canStart": {
+            "type": "boolean"
+          },
+          "canStop": {
+            "type": "boolean"
+          },
+          "canReload": {
+            "type": "boolean"
+          },
+          "protected": {
+            "type": "string"
+          },
+          "service": {
+            "$ref": "#/components/schemas/nexigon_api.systemd.SystemdServiceInfo"
+          },
+          "timer": {
+            "$ref": "#/components/schemas/nexigon_api.systemd.SystemdTimerInfo"
+          }
+        },
+        "required": [
+          "unit",
+          "description",
+          "load",
+          "active",
+          "sub",
+          "canStart",
+          "canStop",
+          "canReload"
+        ],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.systemd.SystemdUnitError": {
+        "type": "object",
+        "description": "Why the integration cannot keep a unit in its desired state.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/nexigon_api.systemd.SystemdUnitErrorCode"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.systemd.SystemdUnitErrorCode": {
+        "description": "Reason why the integration cannot keep a unit in its desired state.",
+        "anyOf": [
+          {
+            "enum": [
+              "not-found",
+              "denied",
+              "protected",
+              "job-failed",
+              "read-failed",
+              "unsupported-state"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "nexigon_api.systemd.SystemdUnitInput": {
+        "type": "object",
+        "description": "Input of the `nexigon.systemd.get-unit`, `start`, `stop`, `restart`, and\n`reload` commands.",
+        "properties": {
+          "unit": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "unit"
+        ],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.systemd.SystemdUnitList": {
+        "type": "array",
+        "description": "Output of the `nexigon.systemd.list-units` command.\n\nThe units that systemd has loaded, sorted by name. Earlier, script-based\nversions of the command returned the same fields except `timer`.",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.systemd.SystemdUnitSummary"
+        }
+      },
+      "nexigon_api.systemd.SystemdUnitLogs": {
+        "type": "object",
+        "description": "Output of the `nexigon.systemd.logs` command.\n\nThe most recent journal records of a unit. The output stays within 64 KiB,\nencoded as compact JSON, the default limit for the output of an operation's\ncommand step. To that end, the integration cuts messages longer than 2 KiB\nand omits the oldest records that do not fit.",
+        "properties": {
+          "records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/nexigon_api.systemd.SystemdLogRecord"
+            }
+          },
+          "omitted": {
+            "type": "integer",
+            "format": "uint32",
+            "maximum": 4294967295,
+            "minimum": 0
+          }
+        },
+        "required": [
+          "records"
+        ],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.systemd.SystemdUnitState": {
+        "type": "object",
+        "description": "Brief state of a unit.",
+        "properties": {
+          "unit": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "active": {
+            "$ref": "#/components/schemas/nexigon_api.systemd.SystemdActiveState"
+          },
+          "sub": {
+            "type": "string"
+          },
+          "stateChangedAt": {
+            "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+          }
+        },
+        "required": [
+          "unit",
+          "active",
+          "sub"
+        ],
+        "unevaluatedProperties": false
+      },
+      "nexigon_api.systemd.SystemdUnitSummary": {
+        "type": "object",
+        "description": "Summary of a unit.",
+        "properties": {
+          "unit": {
+            "type": "string"
+          },
+          "load": {
+            "$ref": "#/components/schemas/nexigon_api.systemd.SystemdLoadState"
+          },
+          "active": {
+            "$ref": "#/components/schemas/nexigon_api.systemd.SystemdActiveState"
+          },
+          "sub": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "timer": {
+            "$ref": "#/components/schemas/nexigon_api.systemd.SystemdTimerInfo"
+          }
+        },
+        "required": [
+          "unit",
+          "load",
+          "active",
+          "sub",
+          "description"
+        ],
+        "unevaluatedProperties": false
+      },
       "nexigon_api.users.AcceptOrganizationInvitationAction": {
         "type": "object",
         "properties": {

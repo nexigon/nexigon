@@ -21,6 +21,10 @@
 //! With app management enabled, the agent installs, updates, and removes apps with
 //! Rugix Apps. It reconciles the desired state in `dev.nexigon.rugix-apps.config` and
 //! reports the apps' status in `dev.nexigon.rugix-apps.status`.
+//!
+//! With the systemd integration enabled, the agent manages systemd units. It keeps
+//! units in the desired state in `dev.nexigon.systemd.config`, reports their state in
+//! `dev.nexigon.systemd.status`, and offers commands to inspect and control them.
 
 use std::future::Future;
 use std::io::ErrorKind;
@@ -51,6 +55,7 @@ use tracing::info;
 
 pub use nexigon_client::install_crypto_provider;
 
+mod bounded_output;
 pub mod config;
 pub mod device_api;
 pub mod handlers;
@@ -66,6 +71,7 @@ mod rugix_apps;
 mod signer;
 pub mod system_info;
 pub mod system_updates;
+mod systemd;
 #[cfg(target_os = "linux")]
 pub mod terminal;
 

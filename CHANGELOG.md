@@ -6,6 +6,20 @@
 
 - Stream JSON items from opted-in device commands during interactive
   invocations. Closing the interactive connection cancels the command.
+- Add the systemd integration, enabled with `[integrations.systemd]`. The
+  Agent talks to systemd through the system bus. It keeps the units listed in
+  `dev.nexigon.systemd.config` running or stopped, publishes the state of the
+  system, its failed units, and its managed units in
+  `dev.nexigon.systemd.status` when they change, and records an event in the
+  `systemd` category when a unit fails while it runs. The built-in
+  `nexigon.systemd.list-units`, `get-unit`, `start`, `stop`, `restart`,
+  `reload`, `logs`, and `check` commands list, inspect, and change units, show
+  the next run of calendar and monotonic timers, and read journal records.
+  An interactive invocation of `nexigon.systemd.logs` that requests a stream
+  follows the journal and streams new records as the unit logs them.
+  `deny` hides units by name or pattern, and the Agent does not change the unit
+  in which it runs. The integration replaces the script-based commands of the
+  `nexigon-systemd` recipes.
 
 ## 0.7.0 (2026-11-22)
 

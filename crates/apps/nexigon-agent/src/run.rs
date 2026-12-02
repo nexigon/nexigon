@@ -66,6 +66,7 @@ use crate::rugix_apps::AppControl;
 use crate::rugix_apps::commands::AppCommand;
 use crate::system_info::get_system_info;
 use crate::system_updates::SystemUpdates;
+use crate::systemd::SystemdControl;
 
 #[cfg(target_os = "linux")]
 const MAX_CONCURRENT_TERMINALS: usize = 4;
@@ -297,10 +298,12 @@ pub(crate) async fn run_sessions(
     let device_lock = Arc::new(Mutex::new(()));
     let check_requested = Arc::new(Notify::new());
     let app_control = AppControl::new(device_lock.clone());
+    let mut systemd = crate::systemd::settings(&config).map(SystemdControl::new);
     let command_registry = command_registry(
         &config,
         system_updates.is_some().then(|| check_requested.clone()),
         app_updates.is_some().then(|| app_control.clone()),
+        systemd.as_ref(),
     );
     let command_slots = command_slots();
     let endpoints = SessionEndpoints {
@@ -454,8 +457,19 @@ pub(crate) async fn run_sessions(
                     tokio::spawn(crate::rugix_apps::run(
                         settings,
                         link.clone(),
-                        session_device_id,
+                        session_device_id.clone(),
                         app_control.clone(),
+                        stopping.clone(),
+                    )),
+                ));
+            }
+            if let Some(control) = systemd.take() {
+                integrations.push((
+                    "systemd integration",
+                    tokio::spawn(crate::systemd::run(
+                        control,
+                        link.clone(),
+                        session_device_id,
                         stopping.clone(),
                     )),
                 ));
@@ -738,10 +752,11 @@ fn command_registry(
     config: &Config,
     system_update_check: Option<Arc<Notify>>,
     apps: Option<AppControl>,
+    systemd: Option<&SystemdControl>,
 ) -> Option<Arc<CommandRegistry>> {
     let commands = config.commands.as_ref();
     let custom_commands = commands.and_then(|h| h.enabled).unwrap_or(false);
-    if !custom_commands && system_update_check.is_none() && apps.is_none() {
+    if !custom_commands && system_update_check.is_none() && apps.is_none() && systemd.is_none() {
         return None;
     }
     let mut registry = if custom_commands {
@@ -791,6 +806,9 @@ fn command_registry(
                 Box::pin(async move { crate::rugix_apps::logs::read_logs(input).await.map(Some) })
             }),
         );
+    }
+    if let Some(systemd) = systemd {
+        crate::systemd::commands::register(&mut registry, systemd);
     }
     Some(Arc::new(registry))
 }
@@ -1200,6 +1218,7 @@ mod tests {
             config,
             system_updates.then(|| Arc::new(Notify::new())),
             apps.then(AppControl::default),
+            None,
         )?;
         Some(
             registry

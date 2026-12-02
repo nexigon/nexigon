@@ -1,0 +1,360 @@
+//! Nexigon integration with systemd.
+//!
+//! The systemd integration of Nexigon Agent manages the units of a device's
+//! system service manager. It keeps units in the desired state in
+//! `dev.nexigon.systemd.config` ([`SystemdConfig`]), reports their state in
+//! `dev.nexigon.systemd.status` ([`SystemdStatus`]), and offers commands that
+//! list, inspect, start, stop, restart, and reload units and read their logs.
+//!
+//! The agent configuration may deny access to units. The integration neither
+//! reports the state of denied units nor changes them, and it does not change
+//! the unit in which Nexigon Agent runs.
+
+import datetime::Timestamp
+
+/// systemd configuration (`dev.nexigon.systemd.config`).
+///
+/// Desired state of systemd units on a device. The integration keeps each unit
+/// listed in `units` in its desired state: it starts a unit that should run and
+/// is `inactive` or `failed`, and stops a unit that should not run and is
+/// `active`, `activating`, `reloading`, or `refreshing`. It checks the units
+/// when the agent starts, when the `nexigon.systemd.check` command requests a
+/// check, and periodically. Removing a unit from `units` ends its management
+/// without changing it.
+///
+/// Desired states do not change whether a unit starts at boot. A unit that
+/// should be stopped but starts at boot runs until the integration's first
+/// check after the boot.
+///
+/// [`SystemdStatus`] describes how the contract evolves.
+record SystemdConfig {
+    /// Format version of the property.
+    ///
+    /// Defaults to 1, the format that this version of the contract defines.
+    #[validate({ 1 <= _ }, message = "Format version must be at least 1.")]
+    format_version?: u32,
+    /// Managed units by name, such as `factory-controller.service`.
+    units?: [string: SystemdUnitConfig],
+}
+
+/// Desired state of a managed unit.
+record SystemdUnitConfig {
+    /// Desired state of the unit. Defaults to `running`.
+    state?: SystemdUnitDesiredState,
+}
+
+/// Desired state of a managed unit.
+#[json(tagged = externally, rename_all = "lowercase")]
+variant SystemdUnitDesiredState {
+    /// The unit is active.
+    Running,
+    /// The unit is inactive.
+    Stopped,
+    /// Desired state that a later version defines.
+    ///
+    /// An integration that does not know the state leaves the unit as it is
+    /// and reports the error `unsupported-state` for it.
+    #[json(fallback)]
+    Other: string,
+}
+
+/// systemd status (`dev.nexigon.systemd.status`).
+///
+/// State of the units on a device, published by the systemd integration
+/// when it changes. systemd announces changes of units, and the integration
+/// also refreshes the status at each check of the desired states.
+///
+/// Within a format version, the contract evolves compatibly. Later versions
+/// only add optional fields, states, and codes. Readers ignore fields that they
+/// do not know and treat unknown states and codes as unknown. A change that
+/// readers of earlier versions must not interpret increments the format version
+/// of the property. An integration does not apply a configuration with a
+/// format version that it does not support and reports why in `last_error`.
+record SystemdStatus {
+    /// Format version of the property.
+    ///
+    /// Defaults to 1, the format that this version of the contract defines.
+    #[validate({ 1 <= _ }, message = "Format version must be at least 1.")]
+    format_version?: u32,
+    /// Version of the `dev.nexigon.systemd.config` property that the
+    /// integration last read.
+    ///
+    /// Absent when the property does not exist. `last_error` and the errors
+    /// of the managed units describe what the integration could not apply.
+    config_version?: u64,
+    /// Why the integration cannot apply the configuration, if it cannot.
+    last_error?: string,
+    /// Version of systemd, such as `257`.
+    systemd_version?: string,
+    /// Overall state of the system.
+    system_state?: SystemdSystemState,
+    /// Units that failed, sorted by name.
+    failed_units: [SystemdUnitState],
+    /// Managed units by name.
+    ///
+    /// A unit that the agent configuration denies has only its desired state
+    /// and the error `denied`.
+    managed_units: [string: SystemdManagedUnitStatus],
+}
+
+/// Overall state of a system, as systemd reports it.
+#[json(tagged = externally, rename_all = "lowercase")]
+variant SystemdSystemState {
+    /// The system is booting.
+    Initializing,
+    /// The system is starting units.
+    Starting,
+    /// The system is fully operational.
+    Running,
+    /// The system is operational, but at least one unit failed.
+    Degraded,
+    /// The system is in rescue or emergency mode.
+    Maintenance,
+    /// The system is shutting down.
+    Stopping,
+    /// State that systemd or a later version defines.
+    #[json(fallback)]
+    Other: string,
+}
+
+/// Brief state of a unit.
+record SystemdUnitState {
+    /// Name of the unit.
+    unit: string,
+    /// Description of the unit.
+    description?: string,
+    /// High-level activation state.
+    active: SystemdActiveState,
+    /// Low-level activation state that depends on the type of the unit, such
+    /// as `running` or `exited`.
+    sub: string,
+    /// Time at which the unit entered its current activation state.
+    state_changed_at?: Timestamp,
+}
+
+/// Status of a managed unit.
+record SystemdManagedUnitStatus {
+    /// Desired state of the unit.
+    desired: SystemdUnitDesiredState,
+    /// Whether systemd loaded the unit's configuration.
+    load?: SystemdLoadState,
+    /// High-level activation state.
+    active?: SystemdActiveState,
+    /// Low-level activation state.
+    sub?: string,
+    /// Why the unit is not in its desired state, if the integration knows.
+    error?: SystemdUnitError,
+}
+
+/// Why the integration cannot keep a unit in its desired state.
+record SystemdUnitError {
+    /// Machine-readable reason.
+    code: SystemdUnitErrorCode,
+    /// Human-readable explanation.
+    message?: string,
+}
+
+/// Reason why the integration cannot keep a unit in its desired state.
+#[json(tagged = externally, rename_all = "kebab-case")]
+variant SystemdUnitErrorCode {
+    /// systemd does not know the unit.
+    NotFound,
+    /// The agent configuration denies access to the unit.
+    Denied,
+    /// The unit runs Nexigon Agent, which the integration does not change.
+    Protected,
+    /// Starting or stopping the unit failed.
+    JobFailed,
+    /// Reading the unit from systemd failed.
+    ReadFailed,
+    /// The configuration sets a desired state that the integration does not
+    /// know.
+    UnsupportedState,
+    /// Code in kebab case that a later version or the integration defines.
+    #[json(fallback)]
+    Other: string,
+}
+
+/// Whether systemd loaded the configuration of a unit.
+#[json(tagged = externally, rename_all = "kebab-case")]
+variant SystemdLoadState {
+    /// The configuration has been loaded.
+    Loaded,
+    /// No unit file exists.
+    NotFound,
+    /// The unit file has an invalid setting.
+    BadSetting,
+    /// Loading the configuration failed.
+    Error,
+    /// The unit is masked.
+    Masked,
+    /// State that systemd or a later version defines.
+    #[json(fallback)]
+    Other: string,
+}
+
+/// High-level activation state of a unit.
+#[json(tagged = externally, rename_all = "lowercase")]
+variant SystemdActiveState {
+    /// The unit is active.
+    Active,
+    /// The unit is active and reloading its configuration.
+    Reloading,
+    /// The unit is inactive.
+    Inactive,
+    /// The unit failed.
+    Failed,
+    /// The unit is starting.
+    Activating,
+    /// The unit is stopping.
+    Deactivating,
+    /// The unit is inactive and a maintenance operation is in progress.
+    Maintenance,
+    /// The unit is active and refreshing its resources.
+    Refreshing,
+    /// State that systemd or a later version defines.
+    #[json(fallback)]
+    Other: string,
+}
+
+/// Input of the `nexigon.systemd.get-unit`, `start`, `stop`, `restart`, and
+/// `reload` commands.
+record SystemdUnitInput {
+    /// Name of the unit, such as `factory-controller.service`.
+    unit: string,
+}
+
+/// Output of the `nexigon.systemd.list-units` command.
+///
+/// The units that systemd has loaded, sorted by name. Earlier, script-based
+/// versions of the command returned the same fields except `timer`.
+alias SystemdUnitList: [SystemdUnitSummary]
+
+/// Summary of a unit.
+record SystemdUnitSummary {
+    /// Name of the unit.
+    unit: string,
+    /// Whether systemd loaded the unit's configuration.
+    load: SystemdLoadState,
+    /// High-level activation state.
+    active: SystemdActiveState,
+    /// Low-level activation state.
+    sub: string,
+    /// Description of the unit.
+    description: string,
+    /// Schedule of a timer unit.
+    timer?: SystemdTimerInfo,
+}
+
+/// Schedule of a timer unit.
+record SystemdTimerInfo {
+    /// Unit that the timer activates.
+    unit?: string,
+    /// Next time at which the timer elapses, if scheduled, from its calendar
+    /// or its monotonic schedule, whichever comes first.
+    next_elapse_at?: Timestamp,
+    /// Last time at which the timer elapsed, if ever.
+    last_trigger_at?: Timestamp,
+}
+
+/// Output of the `nexigon.systemd.get-unit` command.
+record SystemdUnitDetails {
+    /// Name of the unit.
+    unit: string,
+    /// Description of the unit.
+    description: string,
+    /// Whether systemd loaded the unit's configuration.
+    load: SystemdLoadState,
+    /// High-level activation state.
+    active: SystemdActiveState,
+    /// Low-level activation state.
+    sub: string,
+    /// Enablement state of the unit file, such as `enabled` or `static`.
+    unit_file_state?: string,
+    /// Path of the unit file.
+    fragment_path?: string,
+    /// Time at which the unit entered its current activation state.
+    state_changed_at?: Timestamp,
+    /// Whether the integration can start the unit.
+    can_start: bool,
+    /// Whether the integration can stop the unit.
+    can_stop: bool,
+    /// Whether the integration can reload the unit.
+    can_reload: bool,
+    /// Why the integration does not change the unit, if it does not.
+    protected?: string,
+    /// State of a service unit.
+    service?: SystemdServiceInfo,
+    /// Schedule of a timer unit.
+    timer?: SystemdTimerInfo,
+}
+
+/// State of a service unit.
+record SystemdServiceInfo {
+    /// Process ID of the main process, if it runs.
+    main_pid?: u32,
+    /// Memory used by the service in bytes, if known.
+    memory_bytes?: u64,
+    /// Number of automatic restarts.
+    restarts?: u32,
+    /// Result of the last run, such as `success` or `exit-code`.
+    result?: string,
+    /// Exit status of the main process of the last run.
+    exit_status?: i32,
+}
+
+/// Input of the `nexigon.systemd.logs` command.
+///
+/// An interactive invocation that requests a stream follows the journal: it
+/// receives each record as a [`SystemdLogRecord`] item, first the most recent
+/// `lines` records and then every new one, until it ends.
+record SystemdLogsInput {
+    /// Name of the unit.
+    unit: string,
+    /// Maximum number of records, keeping the most recent ones.
+    ///
+    /// Defaults to 100 and must be between 1 and 1000.
+    lines?: u32,
+}
+
+/// Output of the `nexigon.systemd.logs` command.
+///
+/// The most recent journal records of a unit. The output stays within 64 KiB,
+/// encoded as compact JSON, the default limit for the output of an operation's
+/// command step. To that end, the integration cuts messages longer than 2 KiB
+/// and omits the oldest records that do not fit.
+record SystemdUnitLogs {
+    /// Log records in chronological order.
+    records: [SystemdLogRecord],
+    /// Number of older records that the integration omitted to fit the limit.
+    omitted?: u32,
+}
+
+/// Journal record of a unit.
+record SystemdLogRecord {
+    /// Time at which the record was logged, if known.
+    timestamp?: Timestamp,
+    /// Priority of the record, if known.
+    priority?: SystemdLogPriority,
+    /// Name of the process that logged the record, if known.
+    identifier?: string,
+    /// Process ID of the process that logged the record, if known.
+    pid?: u32,
+    /// Message of the record.
+    message: string,
+    /// Whether the integration cut the message.
+    truncated?: bool,
+}
+
+/// Priority of a journal record.
+#[json(tagged = externally, rename_all = "lowercase")]
+variant SystemdLogPriority {
+    Emergency,
+    Alert,
+    Critical,
+    Error,
+    Warning,
+    Notice,
+    Info,
+    Debug,
+}
