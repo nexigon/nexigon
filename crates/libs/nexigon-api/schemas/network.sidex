@@ -1,0 +1,255 @@
+//! Experimental network management contracts.
+
+import datetime::Timestamp
+
+/// Desired NetworkManager connections, merged by connection ID.
+#[group(name = "device")]
+#[unstable(feature = "network")]
+record NetworkConfig {
+    /// Format version. Defaults to 1.
+    format_version?: u32,
+    /// Operator-defined IDs identify agent-owned connections.
+    connections?: [string: NetworkConnection],
+}
+
+/// Settings for one agent-owned connection.
+#[group(name = "device")]
+#[unstable(feature = "network")]
+#[rust(derive(PartialEq))]
+record NetworkConnection {
+    /// NetworkManager interface name, such as eth0 or wlan0.
+    interface: string,
+    /// Ethernet or Wi-Fi. A Wi-Fi profile includes its network name.
+    link: NetworkLink,
+    /// Higher values take precedence during autoconnect. Defaults to 0.
+    priority?: i32,
+    /// IPv4 settings. Defaults to DHCP.
+    ipv4?: NetworkIp,
+    /// IPv6 settings. Defaults to automatic configuration.
+    ipv6?: NetworkIp,
+}
+
+/// Connection media and authentication.
+#[group(name = "device")]
+#[unstable(feature = "network")]
+#[rust(derive(PartialEq))]
+#[json(tag = "type", rename_all = "kebab-case")]
+variant NetworkLink {
+    Ethernet,
+    Wifi: NetworkWifi,
+}
+
+/// Settings for a Wi-Fi connection.
+#[group(name = "device")]
+#[unstable(feature = "network")]
+#[rust(derive(PartialEq))]
+record NetworkWifi {
+    ssid: string,
+    security: NetworkWifiSecurity,
+    /// Reference into the device's Wi-Fi credentials. Defaults to the connection ID.
+    credential_id?: string,
+}
+
+/// Wi-Fi authentication supported by the integration.
+#[group(name = "device")]
+#[unstable(feature = "network")]
+#[rust(derive(Copy, PartialEq, Eq, PartialOrd, Ord))]
+#[json(tagged = externally, rename_all = "kebab-case")]
+variant NetworkWifiSecurity {
+    Open,
+    #[json(name = "wpa2-personal")]
+    Wpa2Personal,
+    #[json(name = "wpa3-personal")]
+    Wpa3Personal,
+}
+
+/// IP configuration for one address family.
+#[group(name = "device")]
+#[unstable(feature = "network")]
+#[rust(derive(PartialEq))]
+#[json(tag = "method", rename_all = "kebab-case")]
+variant NetworkIp {
+    Automatic,
+    Static: NetworkStaticIp,
+    Disabled,
+}
+
+/// Manual addresses, gateway, and resolvers for one address family.
+#[group(name = "device")]
+#[unstable(feature = "network")]
+#[rust(derive(PartialEq))]
+record NetworkStaticIp {
+    addresses: [NetworkAddress],
+    gateway?: string,
+    dns?: [string],
+}
+
+/// Credentials supplied per device. Device readers can retrieve these values.
+#[group(name = "device")]
+#[unstable(feature = "network")]
+record NetworkSecrets {
+    /// Wi-Fi passphrases indexed by credential ID. A connection uses its own ID by default.
+    wifi?: [string: string],
+}
+
+/// Observed network state and latest desired configuration outcome.
+#[group(name = "device")]
+#[unstable(feature = "network")]
+#[rust(derive(PartialEq))]
+record NetworkStatus {
+    format_version?: u32,
+    /// NetworkManager's connectivity check result.
+    connectivity?: NetworkConnectivity,
+    interfaces: [NetworkInterface],
+    /// Agent-owned profiles indexed by connection ID.
+    connections: [string: NetworkConnection],
+    change?: NetworkChange,
+    last_error?: string,
+}
+
+#[group(name = "device")]
+#[unstable(feature = "network")]
+#[rust(derive(PartialEq))]
+#[json(tagged = externally, rename_all = "kebab-case")]
+variant NetworkConnectivity {
+    Unknown,
+    None,
+    Portal,
+    Limited,
+    Full,
+}
+
+/// Observed settings of a device interface.
+#[group(name = "device")]
+#[unstable(feature = "network")]
+#[rust(derive(PartialEq))]
+record NetworkInterface {
+    name: string,
+    kind: NetworkInterfaceKind,
+    state: NetworkLinkState,
+    /// Carrier, when available.
+    carrier?: bool,
+    protected: bool,
+    /// ID of the active connection, if Nexigon owns it.
+    connection_id?: string,
+    addresses: [NetworkAddress],
+    routes: [NetworkRoute],
+    dns: [string],
+    wifi?: NetworkWifiSignal,
+    /// ModemManager signal quality, as a percentage, if available.
+    cellular_signal?: u8,
+}
+
+#[group(name = "device")]
+#[unstable(feature = "network")]
+#[rust(derive(PartialEq))]
+#[json(tagged = externally, rename_all = "kebab-case")]
+variant NetworkInterfaceKind {
+    Ethernet,
+    Wifi,
+    Cellular,
+    Other,
+}
+
+#[group(name = "device")]
+#[unstable(feature = "network")]
+#[rust(derive(PartialEq))]
+#[json(tagged = externally, rename_all = "kebab-case")]
+variant NetworkLinkState {
+    Unmanaged,
+    Unavailable,
+    Disconnected,
+    Connecting,
+    Connected,
+    Disconnecting,
+    Failed,
+    Unknown,
+}
+
+/// An IPv4 or IPv6 address and its prefix length.
+#[group(name = "device")]
+#[unstable(feature = "network")]
+#[rust(derive(PartialEq))]
+record NetworkAddress {
+    address: string,
+    prefix: u8,
+}
+
+/// An effective IPv4 or IPv6 route.
+#[group(name = "device")]
+#[unstable(feature = "network")]
+#[rust(derive(PartialEq))]
+record NetworkRoute {
+    destination: string,
+    prefix: u8,
+    next_hop?: string,
+    metric?: u32,
+}
+
+/// Current Wi-Fi access point and signal strength.
+#[group(name = "device")]
+#[unstable(feature = "network")]
+#[rust(derive(PartialEq))]
+record NetworkWifiSignal {
+    ssid: string,
+    strength: u8,
+}
+
+/// Status of reconciling one revision of the desired settings.
+#[group(name = "device")]
+#[unstable(feature = "network")]
+#[rust(derive(PartialEq))]
+record NetworkChange {
+    state: NetworkChangeState,
+    config_version?: u64,
+    /// Latest credential revision observed, even if a rejected request has not been retried.
+    secrets_version?: u64,
+    /// Time of the effective property revision, including when a removed property reappears.
+    config_updated_at?: Timestamp,
+    /// Time of the effective credential property revision.
+    secrets_updated_at?: Timestamp,
+    /// Estimated deadline for automatic rollback of a pending change.
+    rollback_at?: Timestamp,
+    message?: string,
+}
+
+#[group(name = "device")]
+#[unstable(feature = "network")]
+#[rust(derive(Copy, PartialEq, Eq))]
+#[json(tagged = externally, rename_all = "kebab-case")]
+variant NetworkChangeState {
+    Pending,
+    Confirmed,
+    RolledBack,
+    Failed,
+}
+
+/// Request a fresh report and reconciliation of desired network settings.
+#[group(name = "device")]
+#[unstable(feature = "network")]
+record NetworkCheckInput {
+    /// Retry a previously rejected configuration. Defaults to true.
+    retry?: bool,
+}
+
+#[group(name = "device")]
+#[unstable(feature = "network")]
+record NetworkScanInput {
+    interface: string,
+}
+
+/// Access point observed by a Wi-Fi scan.
+#[group(name = "device")]
+#[unstable(feature = "network")]
+record NetworkAccessPoint {
+    ssid: string,
+    strength: u8,
+    /// Supported modes. Empty for an unsupported authentication method.
+    security: [NetworkWifiSecurity],
+}
+
+#[group(name = "device")]
+#[unstable(feature = "network")]
+record NetworkScanResult {
+    networks: [NetworkAccessPoint],
+}

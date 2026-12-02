@@ -595,9 +595,30 @@ record SetDevicePropertyAction {
     /// Indicates whether the property should be protected.
     protected?: bool,
     /// If set, the property is only updated when its current version matches
-    /// this value (compare-and-swap). Returns `VersionConflict` when the
-    /// version does not match, or `Deleted` when the property no longer exists.
+    /// this value (compare-and-swap). Use zero to create the property only
+    /// if it has no effective value. Returns `VersionConflict` when the version
+    /// does not match, or `Deleted` when an existing property was expected.
     expected_version?: u64,
+    /// Match the effective timestamp as well as the version to distinguish
+    /// a deleted and recreated property. Requires permission to manage
+    /// protected properties.
+    #[unstable(feature = "network")]
+    expected_last_updated?: Timestamp,
+    /// Optional guard against a change to the effective network configuration
+    /// while editing a protected property. On a conflict, the result reports
+    /// the current version of the network configuration.
+    #[unstable(feature = "network")]
+    expected_network_config_revision?: NetworkConfigRevision,
+}
+
+/// Effective revision of a device's network configuration.
+#[group(name = "device")]
+#[unstable(feature = "network")]
+record NetworkConfigRevision {
+    /// Use zero to require that the configuration is absent.
+    version: u64,
+    /// Include the timestamp for an existing revision.
+    last_updated?: Timestamp,
 }
 
 /// Output of setting a device property.
@@ -727,6 +748,8 @@ record QueryDevicePropertySourcesOutput {
 record DevicePropertySources {
     /// Version of the property, for compare-and-swap writes of the device value.
     version: u64,
+    /// Timestamp of that same effective version.
+    last_updated?: Timestamp,
     /// Values set by the device's profiles, in the order they apply.
     profiles: [DevicePropertyProfileValue],
     /// Value set on the device itself.

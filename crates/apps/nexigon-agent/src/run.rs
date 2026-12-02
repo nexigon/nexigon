@@ -27,8 +27,6 @@ use futures::FutureExt;
 use futures::Stream;
 use futures::StreamExt;
 use nexigon_agent_protocol::MAX_CONCURRENT_COMMANDS;
-use nexigon_api::types::actor::Actor;
-use nexigon_api::types::actor::GetActorAction;
 use nexigon_api::types::devices::SetDevicePropertyAction;
 use nexigon_api::types::properties::DeviceCommandDescriptor;
 use nexigon_client::WebsocketConnection;
@@ -50,7 +48,7 @@ use tracing::info;
 use tracing::warn;
 
 use crate::config::Config;
-use crate::device_api::connect_device_executor;
+use crate::device_api::identify_device;
 use crate::docker::Docker;
 use crate::handlers;
 use crate::handlers::BuiltinHandler;
@@ -337,6 +335,13 @@ pub(crate) async fn run_sessions(
     let app_control = AppControl::new(device_lock.clone());
     let mut systemd = crate::systemd::settings(&config).map(SystemdControl::new);
     let docker = docker_integration(&config, config_dir, &device_lock);
+    #[cfg(target_os = "linux")]
+    let network = crate::network::Network::enabled(&config, device_lock.clone());
+    #[cfg(target_os = "linux")]
+    let network_probe = match &connections {
+        Connections::Single(_) => None,
+        Connections::Reconnecting(reconnector) => Some(reconnector.client()),
+    };
     let command_registry = command_registry(
         &config,
         system_updates.is_some().then(|| check_requested.clone()),
@@ -346,6 +351,15 @@ pub(crate) async fn run_sessions(
         system_runtime_refresh_requested,
         docker.as_ref(),
     );
+    #[cfg(target_os = "linux")]
+    let command_registry = {
+        let mut registry = command_registry;
+        if let Some(network) = &network {
+            network.register(registry.get_or_insert_with(CommandRegistry::default));
+        }
+        registry
+    };
+    let command_registry = command_registry.map(Arc::new);
     let command_slots = command_slots();
     let endpoints = SessionEndpoints {
         config: config.clone(),
@@ -568,6 +582,18 @@ pub(crate) async fn run_sessions(
                     )),
                 ));
             }
+            #[cfg(target_os = "linux")]
+            if let Some(network) = &network {
+                integrations.push((
+                    "network integration",
+                    tokio::spawn(network.clone().run(
+                        link.clone(),
+                        session_device_id.clone(),
+                        network_probe.clone(),
+                        stopping.clone(),
+                    )),
+                ));
+            }
             if let Some(docker) = &docker
                 && docker.settings().stacks_allowed()
             {
@@ -651,25 +677,12 @@ impl Session {
         let mut connection_ref = connection.make_ref();
         let tasks = SessionTasks::spawn(connection, endpoints, shutdown.child_token());
         let identify = async {
-            let mut executor = connect_device_executor(&mut connection_ref)
-                .await
-                .context("cannot open executor channel")?;
-            let actor = executor
-                .execute(GetActorAction::new())
-                .await
-                .context("cannot execute GetActor")?
-                .map_err(|e| anyhow::anyhow!("GetActor failed: {}", e.message))?
-                .actor;
-            let Actor::Device(actor) = actor else {
-                bail!("received unexpected actor type");
-            };
-            info!(device_id = %actor.device_id);
-            Ok(actor.device_id)
-        };
-        let identify = async {
-            tokio::time::timeout(endpoints.connect_timeout, identify)
-                .await
-                .context("identifying the device timed out")?
+            tokio::time::timeout(
+                endpoints.connect_timeout,
+                identify_device(&mut connection_ref),
+            )
+            .await
+            .context("identifying the device timed out")?
         };
         let identified = run_until_cancelled(&tasks.cancellation, identify).await;
         let device_id = match identified {
@@ -683,6 +696,7 @@ impl Session {
                 return Ok(None);
             }
         };
+        info!(%device_id);
         Ok(Some(Self {
             device_id,
             connection_ref,
@@ -865,7 +879,7 @@ fn command_registry(
     firewall_check: Option<Arc<Notify>>,
     system_runtime_refresh_requested: Option<Arc<Notify>>,
     docker: Option<&Arc<Docker>>,
-) -> Option<Arc<CommandRegistry>> {
+) -> Option<CommandRegistry> {
     let commands = config.commands.as_ref();
     let custom_commands = commands.and_then(|h| h.enabled).unwrap_or(false);
     if !custom_commands
@@ -963,7 +977,7 @@ fn command_registry(
     if let Some(docker) = docker {
         crate::docker::commands::register(&mut registry, docker);
     }
-    Some(Arc::new(registry))
+    Some(registry)
 }
 
 /// Create the Docker integration if the configuration enables it.

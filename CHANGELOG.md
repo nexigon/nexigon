@@ -70,6 +70,13 @@
   keeps the stacks in a protected `dev.nexigon.docker.config` in their desired
   state and reports their status in `dev.nexigon.docker.status`.
 
+- Add experimental network management on Linux through NetworkManager.
+  Enable it in `[integrations.network]` to report interfaces and manage
+  protected Ethernet and Wi-Fi connection profiles. The agent applies each
+  change under a checkpoint and verifies a fresh connection to Nexigon Hub
+  before saving the profile. `protected-interfaces` keeps named interfaces
+  under local control.
+
 ### SDK
 
 - Add `unknown` and a fallback for later statuses to the health statuses of

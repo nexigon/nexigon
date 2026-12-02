@@ -367,6 +367,25 @@ impl ClientBuilder {
     /// Connect to the Nexigon Hub server.
     #[tracing::instrument(level = tracing::Level::DEBUG, skip_all)]
     pub async fn connect(&self) -> Result<WebsocketConnection, ClientError> {
+        self.connect_with_options(self.register_connection, None)
+            .await
+    }
+
+    /// Open an authenticated connection without replacing the device's live
+    /// session. When specified, bind the transport to the trial interface.
+    #[cfg(target_os = "linux")]
+    pub async fn connect_network_probe(
+        &self,
+        interface: Option<&str>,
+    ) -> Result<WebsocketConnection, ClientError> {
+        self.connect_with_options(false, interface).await
+    }
+
+    async fn connect_with_options(
+        &self,
+        register_connection: bool,
+        #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] interface: Option<&str>,
+    ) -> Result<WebsocketConnection, ClientError> {
         info!("establishing websocket connection to Nexigon Hub");
         install_crypto_provider();
         let (mut ws_url, plaintext) = self.websocket_url()?;
@@ -406,7 +425,7 @@ impl ClientBuilder {
             }
             tokio_tungstenite::Connector::Rustls(Arc::new(client_config))
         };
-        let mut request = ws_url.into_client_request()?;
+        let mut request = ws_url.as_str().into_client_request()?;
         request.headers_mut().append(
             "Authorization",
             format!("Bearer {}", self.token.stringify())
@@ -415,7 +434,7 @@ impl ClientBuilder {
         );
         request.headers_mut().append(
             "X-Register-Connection",
-            self.register_connection.to_string().try_into().unwrap(),
+            register_connection.to_string().try_into().unwrap(),
         );
         if let Some(organization) = &self.organization {
             request.headers_mut().append(
@@ -461,6 +480,30 @@ impl ClientBuilder {
         // without reserving Tungstenite's 128 KiB default for every device.
         let websocket_config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
             .read_buffer_size(8 * 1024);
+        #[cfg(target_os = "linux")]
+        let (socket, _) = if let Some(interface) = interface {
+            let host = ws_url.host_str().expect("a WebSocket URL has a host");
+            let port = ws_url
+                .port_or_known_default()
+                .expect("a WebSocket URL has a port");
+            let stream = connect_on_interface(host, port, interface).await?;
+            tokio_tungstenite::client_async_tls_with_config(
+                request,
+                stream,
+                Some(websocket_config),
+                Some(connector),
+            )
+            .await?
+        } else {
+            tokio_tungstenite::connect_async_tls_with_config(
+                request,
+                Some(websocket_config),
+                true,
+                Some(connector),
+            )
+            .await?
+        };
+        #[cfg(not(target_os = "linux"))]
         let (socket, _) = tokio_tungstenite::connect_async_tls_with_config(
             request,
             Some(websocket_config),
@@ -545,6 +588,36 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAnyServerCertificate {
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
         self.0.signature_verification_algorithms.supported_schemes()
     }
+}
+
+#[cfg(target_os = "linux")]
+async fn connect_on_interface(
+    host: &str,
+    port: u16,
+    interface: &str,
+) -> std::io::Result<TcpStream> {
+    use std::io;
+    use tokio::net::TcpSocket;
+
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let mut last_error = io::Error::other("no addresses for the Hub hostname");
+    for addr in tokio::net::lookup_host((host, port)).await? {
+        let socket = if addr.is_ipv4() {
+            TcpSocket::new_v4()?
+        } else {
+            TcpSocket::new_v6()?
+        };
+        socket.bind_device(Some(interface.as_bytes()))?;
+        match tokio::time::timeout(Duration::from_secs(3), socket.connect(addr)).await {
+            Ok(Ok(stream)) => {
+                stream.set_nodelay(true)?;
+                return Ok(stream);
+            }
+            Ok(Err(error)) => last_error = error,
+            Err(error) => last_error = io::Error::new(io::ErrorKind::TimedOut, error),
+        }
+    }
+    Err(last_error)
 }
 
 /// Client connect error.

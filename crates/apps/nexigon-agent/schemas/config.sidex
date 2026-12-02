@@ -105,6 +105,8 @@ record IntegrationsConfig {
     system_runtime?: SystemRuntimeIntegrationConfig,
     /// Docker integration.
     docker?: DockerIntegrationConfig,
+    /// Experimental network management through NetworkManager.
+    network?: NetworkIntegrationConfig,
 }
 
 /// systemd integration.
@@ -655,4 +657,13 @@ record CommandExec {
     handler: [string],
     /// Timeout in seconds (defaults to 30).
     timeout?: u64,
+}
+
+/// Experimental network management through the NetworkManager system bus service.
+#[json(rename_all = "kebab-case")]
+record NetworkIntegrationConfig {
+    /// Report and manage device networking. Defaults to false.
+    enabled?: bool,
+    /// Interfaces that Nexigon Agent may report on but must never change.
+    protected_interfaces?: [string],
 }

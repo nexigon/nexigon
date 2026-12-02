@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nexigon_api.network.NetworkCheckInput",
+  "type": "object",
+  "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nRequest a fresh report and reconciliation of desired network settings.",
+  "properties": {
+    "retry": {
+      "type": "boolean"
+    }
+  },
+  "required": [],
+  "unevaluatedProperties": false
+}

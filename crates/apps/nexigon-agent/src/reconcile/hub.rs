@@ -73,6 +73,10 @@ impl<E: Execute> Hub<E> {
         self.details.clear();
     }
 
+    pub(crate) async fn require_network_management(&mut self) -> anyhow::Result<()> {
+        self.executor.identity().await?.require_network_management()
+    }
+
     /// Read a device property, or return `None` if it does not exist.
     pub(crate) async fn property(&mut self, name: &str) -> anyhow::Result<Option<DeviceProperty>> {
         let output = call(

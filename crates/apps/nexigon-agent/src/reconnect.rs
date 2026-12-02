@@ -11,6 +11,7 @@
 //! `Retry-After` header, the agent waits at least that long, up to the maximum,
 //! before the random delay.
 
+use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -89,7 +90,7 @@ pub(crate) fn reconnect_settings(config: &Config) -> anyhow::Result<ReconnectSet
 
 /// Establishes the connections of the agent's sessions.
 pub(crate) struct Reconnector {
-    client: ClientBuilder,
+    client: Arc<ClientBuilder>,
     settings: ReconnectSettings,
     backoff: Backoff,
     /// Whether a connection has been attempted yet.
@@ -102,12 +103,18 @@ pub(crate) struct Reconnector {
 impl Reconnector {
     pub(crate) fn new(client: ClientBuilder, settings: ReconnectSettings) -> Self {
         Self {
-            client,
+            client: Arc::new(client),
             settings,
             backoff: Backoff::new(settings.initial_delay, settings.max_delay),
             attempted: false,
             session_started_at: None,
         }
+    }
+
+    /// Credentials and transport configuration for a separate, authenticated probe.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn client(&self) -> Arc<ClientBuilder> {
+        self.client.clone()
     }
 
     /// Record that a session has started on the last connection, which counts

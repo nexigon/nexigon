@@ -6,12 +6,18 @@
 //! which accepts nothing else. The only exception is the repository commands, which
 //! the agent shares with Nexigon CLI.
 
+use anyhow::Context;
+use anyhow::bail;
+use anyhow::ensure;
 use nexigon_api::Action;
 use nexigon_api::types::DeviceGroupMarker;
+use nexigon_api::types::actor::Actor;
+use nexigon_api::types::actor::GetActorAction;
 use nexigon_api::types::errors::ActionError;
 use nexigon_client::ClientError;
 use nexigon_client::ClientExecutor;
 use nexigon_client::Execute;
+use nexigon_ids::ids::DeviceId;
 use nexigon_multiplex::ConnectionRef;
 use nexigon_rpc::ExecuteError;
 
@@ -33,6 +39,22 @@ impl<E: Execute> DeviceExecutor<E> {
         self.0.execute(action).await
     }
 
+    /// Get the device identity and supported features for this authenticated session.
+    pub(crate) async fn identity(&mut self) -> anyhow::Result<DeviceIdentity> {
+        let response = self
+            .execute(GetActorAction::new())
+            .await
+            .context("cannot execute GetActor")?
+            .map_err(|error| anyhow::anyhow!("GetActor failed: {}", error.message))?;
+        let Actor::Device(actor) = response.actor else {
+            bail!("received unexpected actor type");
+        };
+        Ok(DeviceIdentity {
+            id: actor.device_id,
+            network_management_enabled: response.network_management_enabled == Some(true),
+        })
+    }
+
     /// Lift the restriction to the Device API.
     pub fn into_inner(self) -> E {
         self.0
@@ -46,4 +68,28 @@ pub async fn connect_device_executor(
     nexigon_client::connect_executor(connection)
         .await
         .map(DeviceExecutor::new)
+}
+
+/// Capabilities belong to the Hub that authenticated this device.
+pub(crate) struct DeviceIdentity {
+    pub(crate) id: DeviceId,
+    network_management_enabled: bool,
+}
+
+impl DeviceIdentity {
+    pub(crate) fn require_network_management(&self) -> anyhow::Result<()> {
+        ensure!(
+            self.network_management_enabled,
+            "Nexigon Hub does not advertise network management"
+        );
+        Ok(())
+    }
+}
+
+/// Identify the device that Nexigon Hub authenticated on this connection.
+pub(crate) async fn identify_device(connection: &mut ConnectionRef) -> anyhow::Result<DeviceId> {
+    let mut executor = connect_device_executor(connection)
+        .await
+        .context("cannot open executor channel")?;
+    Ok(executor.identity().await?.id)
 }

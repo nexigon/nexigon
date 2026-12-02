@@ -81,4 +81,8 @@ record GetActorAction {}
 record GetActorOutput {
     /// The actor.
     actor: Actor,
+    /// Present and true for devices on Hubs that accept network management.
+    /// Older Hubs omit this field.
+    #[unstable(feature = "network")]
+    network_management_enabled?: bool,
 }

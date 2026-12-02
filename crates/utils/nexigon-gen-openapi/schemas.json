@@ -163,6 +163,9 @@
     "properties": {
       "actor": {
         "$ref": "#/components/schemas/nexigon_api.actor.Actor"
+      },
+      "networkManagementEnabled": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -1891,6 +1894,9 @@
         "minimum": 0,
         "pattern": "^[0-9]+$"
       },
+      "lastUpdated": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      },
       "profiles": {
         "type": "array",
         "items": {
@@ -2213,6 +2219,28 @@
     },
     "required": [
       "jwt"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.devices.NetworkConfigRevision": {
+    "type": "object",
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nEffective revision of a device's network configuration.",
+    "properties": {
+      "version": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "pattern": "^[0-9]+$"
+      },
+      "lastUpdated": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      }
+    },
+    "required": [
+      "version"
     ],
     "unevaluatedProperties": false
   },
@@ -2718,6 +2746,12 @@
         "format": "uint64",
         "minimum": 0,
         "pattern": "^[0-9]+$"
+      },
+      "expectedLastUpdated": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      },
+      "expectedNetworkConfigRevision": {
+        "$ref": "#/components/schemas/nexigon_api.devices.NetworkConfigRevision"
       }
     },
     "required": [
@@ -5922,6 +5956,528 @@
   "nexigon_api.jwt.Jwt": {
     "type": "string",
     "description": "**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nJSON Web Token (JWT)."
+  },
+  "nexigon_api.network.NetworkAccessPoint": {
+    "type": "object",
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nAccess point observed by a Wi-Fi scan.",
+    "properties": {
+      "ssid": {
+        "type": "string"
+      },
+      "strength": {
+        "type": "integer",
+        "maximum": 255,
+        "minimum": 0
+      },
+      "security": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.network.NetworkWifiSecurity"
+        }
+      }
+    },
+    "required": [
+      "ssid",
+      "strength",
+      "security"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.network.NetworkAddress": {
+    "type": "object",
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nAn IPv4 or IPv6 address and its prefix length.",
+    "properties": {
+      "address": {
+        "type": "string"
+      },
+      "prefix": {
+        "type": "integer",
+        "maximum": 255,
+        "minimum": 0
+      }
+    },
+    "required": [
+      "address",
+      "prefix"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.network.NetworkChange": {
+    "type": "object",
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nStatus of reconciling one revision of the desired settings.",
+    "properties": {
+      "state": {
+        "$ref": "#/components/schemas/nexigon_api.network.NetworkChangeState"
+      },
+      "configVersion": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "pattern": "^[0-9]+$"
+      },
+      "secretsVersion": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "format": "uint64",
+        "minimum": 0,
+        "pattern": "^[0-9]+$"
+      },
+      "configUpdatedAt": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      },
+      "secretsUpdatedAt": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      },
+      "rollbackAt": {
+        "$ref": "#/components/schemas/nexigon_api.datetime.Timestamp"
+      },
+      "message": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "state"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.network.NetworkChangeState": {
+    "enum": [
+      "pending",
+      "confirmed",
+      "rolled-back",
+      "failed"
+    ],
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years."
+  },
+  "nexigon_api.network.NetworkCheckInput": {
+    "type": "object",
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nRequest a fresh report and reconciliation of desired network settings.",
+    "properties": {
+      "retry": {
+        "type": "boolean"
+      }
+    },
+    "required": [],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.network.NetworkConfig": {
+    "type": "object",
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nDesired NetworkManager connections, merged by connection ID.",
+    "properties": {
+      "formatVersion": {
+        "type": "integer",
+        "format": "uint32",
+        "maximum": 4294967295,
+        "minimum": 0
+      },
+      "connections": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/components/schemas/nexigon_api.network.NetworkConnection"
+        }
+      }
+    },
+    "required": [],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.network.NetworkConnection": {
+    "type": "object",
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nSettings for one agent-owned connection.",
+    "properties": {
+      "interface": {
+        "type": "string"
+      },
+      "link": {
+        "$ref": "#/components/schemas/nexigon_api.network.NetworkLink"
+      },
+      "priority": {
+        "type": "integer",
+        "format": "int32",
+        "maximum": 2147483647,
+        "minimum": -2147483648
+      },
+      "ipv4": {
+        "$ref": "#/components/schemas/nexigon_api.network.NetworkIp"
+      },
+      "ipv6": {
+        "$ref": "#/components/schemas/nexigon_api.network.NetworkIp"
+      }
+    },
+    "required": [
+      "interface",
+      "link"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.network.NetworkConnectivity": {
+    "enum": [
+      "unknown",
+      "none",
+      "portal",
+      "limited",
+      "full"
+    ],
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years."
+  },
+  "nexigon_api.network.NetworkInterface": {
+    "type": "object",
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nObserved settings of a device interface.",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "kind": {
+        "$ref": "#/components/schemas/nexigon_api.network.NetworkInterfaceKind"
+      },
+      "state": {
+        "$ref": "#/components/schemas/nexigon_api.network.NetworkLinkState"
+      },
+      "carrier": {
+        "type": "boolean"
+      },
+      "protected": {
+        "type": "boolean"
+      },
+      "connectionId": {
+        "type": "string"
+      },
+      "addresses": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.network.NetworkAddress"
+        }
+      },
+      "routes": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.network.NetworkRoute"
+        }
+      },
+      "dns": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "wifi": {
+        "$ref": "#/components/schemas/nexigon_api.network.NetworkWifiSignal"
+      },
+      "cellularSignal": {
+        "type": "integer",
+        "maximum": 255,
+        "minimum": 0
+      }
+    },
+    "required": [
+      "name",
+      "kind",
+      "state",
+      "protected",
+      "addresses",
+      "routes",
+      "dns"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.network.NetworkInterfaceKind": {
+    "enum": [
+      "ethernet",
+      "wifi",
+      "cellular",
+      "other"
+    ],
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years."
+  },
+  "nexigon_api.network.NetworkIp": {
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nIP configuration for one address family.",
+    "oneOf": [
+      {
+        "type": "object",
+        "properties": {
+          "method": {
+            "const": "automatic"
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "method": {
+            "const": "static"
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/nexigon_api.network.NetworkAddress"
+            }
+          },
+          "gateway": {
+            "type": "string"
+          },
+          "dns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "method",
+          "addresses"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "method": {
+            "const": "disabled"
+          }
+        },
+        "required": [
+          "method"
+        ]
+      }
+    ]
+  },
+  "nexigon_api.network.NetworkLink": {
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nConnection media and authentication.",
+    "oneOf": [
+      {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "ethernet"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "wifi"
+          },
+          "ssid": {
+            "type": "string"
+          },
+          "security": {
+            "$ref": "#/components/schemas/nexigon_api.network.NetworkWifiSecurity"
+          },
+          "credentialId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "ssid",
+          "security"
+        ]
+      }
+    ]
+  },
+  "nexigon_api.network.NetworkLinkState": {
+    "enum": [
+      "unmanaged",
+      "unavailable",
+      "disconnected",
+      "connecting",
+      "connected",
+      "disconnecting",
+      "failed",
+      "unknown"
+    ],
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years."
+  },
+  "nexigon_api.network.NetworkRoute": {
+    "type": "object",
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nAn effective IPv4 or IPv6 route.",
+    "properties": {
+      "destination": {
+        "type": "string"
+      },
+      "prefix": {
+        "type": "integer",
+        "maximum": 255,
+        "minimum": 0
+      },
+      "nextHop": {
+        "type": "string"
+      },
+      "metric": {
+        "type": "integer",
+        "format": "uint32",
+        "maximum": 4294967295,
+        "minimum": 0
+      }
+    },
+    "required": [
+      "destination",
+      "prefix"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.network.NetworkScanInput": {
+    "type": "object",
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.",
+    "properties": {
+      "interface": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "interface"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.network.NetworkScanResult": {
+    "type": "object",
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.",
+    "properties": {
+      "networks": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.network.NetworkAccessPoint"
+        }
+      }
+    },
+    "required": [
+      "networks"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.network.NetworkSecrets": {
+    "type": "object",
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nCredentials supplied per device. Device readers can retrieve these values.",
+    "properties": {
+      "wifi": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.network.NetworkStaticIp": {
+    "type": "object",
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nManual addresses, gateway, and resolvers for one address family.",
+    "properties": {
+      "addresses": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.network.NetworkAddress"
+        }
+      },
+      "gateway": {
+        "type": "string"
+      },
+      "dns": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "addresses"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.network.NetworkStatus": {
+    "type": "object",
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nObserved network state and latest desired configuration outcome.",
+    "properties": {
+      "formatVersion": {
+        "type": "integer",
+        "format": "uint32",
+        "maximum": 4294967295,
+        "minimum": 0
+      },
+      "connectivity": {
+        "$ref": "#/components/schemas/nexigon_api.network.NetworkConnectivity"
+      },
+      "interfaces": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.network.NetworkInterface"
+        }
+      },
+      "connections": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/components/schemas/nexigon_api.network.NetworkConnection"
+        }
+      },
+      "change": {
+        "$ref": "#/components/schemas/nexigon_api.network.NetworkChange"
+      },
+      "lastError": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "interfaces",
+      "connections"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.network.NetworkWifi": {
+    "type": "object",
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nSettings for a Wi-Fi connection.",
+    "properties": {
+      "ssid": {
+        "type": "string"
+      },
+      "security": {
+        "$ref": "#/components/schemas/nexigon_api.network.NetworkWifiSecurity"
+      },
+      "credentialId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "ssid",
+      "security"
+    ],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.network.NetworkWifiSecurity": {
+    "enum": [
+      "open",
+      "wpa2-personal",
+      "wpa3-personal"
+    ],
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nWi-Fi authentication supported by the integration."
+  },
+  "nexigon_api.network.NetworkWifiSignal": {
+    "type": "object",
+    "description": "**Unstable (feature `network`).**\n\n**Group `device`:** Part of the Device API, which Nexigon Agent and other software on devices use. Changes remain backward compatible for at least five years.\n\nCurrent Wi-Fi access point and signal strength.",
+    "properties": {
+      "ssid": {
+        "type": "string"
+      },
+      "strength": {
+        "type": "integer",
+        "maximum": 255,
+        "minimum": 0
+      }
+    },
+    "required": [
+      "ssid",
+      "strength"
+    ],
+    "unevaluatedProperties": false
   },
   "nexigon_api.organizations.AddOrganizationMemberAction": {
     "type": "object",

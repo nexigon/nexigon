@@ -73,6 +73,8 @@ pub mod handlers;
 mod hub_link;
 #[cfg(unix)]
 mod local_api;
+#[cfg(target_os = "linux")]
+mod network;
 mod operation_ledger;
 mod operations;
 pub mod provisioning;

@@ -273,6 +273,9 @@
         },
         "docker": {
           "$ref": "#/$defs/nexigon_agent.config.DockerIntegrationConfig"
+        },
+        "network": {
+          "$ref": "#/$defs/nexigon_agent.config.NetworkIntegrationConfig"
         }
       },
       "required": [],
@@ -313,6 +316,23 @@
           "format": "uint32",
           "maximum": 4294967295,
           "minimum": 0
+        }
+      },
+      "required": [],
+      "unevaluatedProperties": false
+    },
+    "nexigon_agent.config.NetworkIntegrationConfig": {
+      "type": "object",
+      "description": "Experimental network management through the NetworkManager system bus service.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "protected-interfaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [],
