@@ -41,11 +41,7 @@ allow = [
 confidence-threshold = 0.96
 
 [sources]
-allow-git = [
-  "git+https://github.com/rugix/system-runtime-spec.git",
-  "git+https://github.com/silitics/si-rust-libs.git",
-  "git+https://github.com/silitics/sidex.git",
-]
+allow-git = ["git+https://github.com/silitics/si-rust-libs.git"]
 
 [bans]
 multiple-versions = "allow"

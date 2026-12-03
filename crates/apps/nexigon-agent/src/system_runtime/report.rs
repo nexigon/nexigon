@@ -101,7 +101,7 @@ pub(crate) fn evaluate(
     Ok(SystemRuntimeReport {
         format_version: None,
         spec_version: SPEC_VERSION.into(),
-        evaluated_at: timestamp(&clock.timestamp),
+        evaluated_at: clock.timestamp,
         device,
         health_nodes: health_nodes.into(),
         components: records.components().map(component).collect(),
@@ -260,9 +260,7 @@ fn node_report(
         inputs: None,
         problem: result.problem.map(health_problem),
         message: result.message.as_deref().map(shorten).map(Into::into),
-        observed_at: clock
-            .estimate_result_timestamp(result, &clock.context)
-            .map(|estimate| timestamp(&estimate)),
+        observed_at: clock.estimate_result_timestamp(result, &clock.context),
         value: result.value,
         since: None,
         state_before_pending: None,
@@ -452,16 +450,6 @@ fn health_problem(problem: HealthProblem) -> SystemRuntimeHealthProblem {
         HealthProblem::Cycle => SystemRuntimeHealthProblem::Cycle,
         HealthProblem::Unsupported => SystemRuntimeHealthProblem::Unsupported,
     }
-}
-
-/// Convert a timestamp of the Sidex version that the specification's crate
-/// uses through its RFC 3339 representation, which both versions share.
-fn timestamp(value: &impl std::fmt::Display) -> Timestamp {
-    value
-        .to_string()
-        .parse::<jiff::Timestamp>()
-        .expect("Sidex formats timestamps in RFC 3339")
-        .into()
 }
 
 /// Keep [`DEFAULT_MAX_MESSAGE_CHARS`] characters and append an ellipsis when truncating.
