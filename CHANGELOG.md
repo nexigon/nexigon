@@ -78,6 +78,13 @@
   before saving the profile. `protected-interfaces` keeps named interfaces
   under local control.
 
+- Support post-quantum ML-DSA device keys (FIPS 204). Set
+  `ssl-key-algorithm` to `ml-dsa-44`, `ml-dsa-65`, or `ml-dsa-87` to have the
+  Agent generate an ML-DSA key instead of an ECDSA P-256 key, or to
+  `ecdsa-p384` for an ECDSA P-384 key. Signer scripts may also hold ML-DSA
+  keys; for them, `sign` returns a pure ML-DSA signature over the message with
+  an empty context.
+
 ### SDK
 
 - Add `unknown` and a fallback for later statuses to the health statuses of

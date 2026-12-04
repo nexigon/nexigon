@@ -5,8 +5,11 @@
 //! runs the script with one of the following operations as its only argument:
 //!
 //! - `public-key`: Write the DER-encoded subject public key info to stdout.
-//! - `sign`: Hash and sign the message on stdin and write the DER-encoded ECDSA signature
-//!   to stdout.
+//! - `sign`: Sign the message on stdin and write the signature to stdout. For ECDSA keys,
+//!   hash the message and write a DER-encoded ECDSA signature. For ML-DSA keys, sign the
+//!   message with pure ML-DSA and an empty context and write the signature.
+//!
+//! The public key determines the algorithm, see [`ExternalKey::new`].
 //!
 //! A non-zero exit status fails the operation, and the script's stderr becomes
 //! part of the error. [`load_signer_key`] returns the key as an [`ExternalKey`].

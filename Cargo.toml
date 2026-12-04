@@ -12,6 +12,7 @@ homepage = "https://nevigon.dev/"
 [workspace.dependencies]
 # Third-Party Crates
 anyhow = "1.0"
+aws-lc-rs = "1.18"
 bytes = "1.0"
 clap = "4.5"
 dialoguer = "0.11"
@@ -23,9 +24,13 @@ parking_lot = "0.12"
 paste = "1.0"
 pin-project = "1.1"
 rand = "0.9"
-rcgen = "0.13"
+# rcgen gates its ML-DSA support behind `aws_lc_rs_unstable`, although ML-DSA is
+# stable in aws-lc-rs itself.
+rcgen = { version = "0.14", default-features = false, features = [
+    "aws_lc_rs_unstable",
+    "pem",
+] }
 regex = "1.12"
-ring = "0.17"
 rustls = "0.23"
 rustls-native-certs = "0.8"
 serde = { version = "1.0", features = ["derive"] }

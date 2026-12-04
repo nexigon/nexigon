@@ -22,6 +22,9 @@
     "ssl-key": {
       "$ref": "#/$defs/nexigon_agent.config.PathBuf"
     },
+    "ssl-key-algorithm": {
+      "$ref": "#/$defs/nexigon_agent.config.KeyAlgorithm"
+    },
     "signer": {
       "$ref": "#/$defs/nexigon_agent.config.SignerConfig"
     },
@@ -280,6 +283,16 @@
       },
       "required": [],
       "unevaluatedProperties": false
+    },
+    "nexigon_agent.config.KeyAlgorithm": {
+      "enum": [
+        "ecdsa-p256",
+        "ecdsa-p384",
+        "ml-dsa-44",
+        "ml-dsa-65",
+        "ml-dsa-87"
+      ],
+      "description": "Algorithm of a generated device private key."
     },
     "nexigon_agent.config.LocalApiConfig": {
       "type": "object",

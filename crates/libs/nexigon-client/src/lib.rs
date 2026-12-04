@@ -810,6 +810,7 @@ impl Execute for ClientExecutor {
 mod tests {
     use std::sync::Arc;
 
+    use nexigon_cert::SignatureAlgorithm;
     use nexigon_ids::Generate;
     use nexigon_ids::Id;
     use nexigon_ids::ids::DeploymentToken;
@@ -820,8 +821,10 @@ mod tests {
     use rcgen::CertificateParams;
     use rcgen::ExtendedKeyUsagePurpose;
     use rcgen::IsCa;
+    use rcgen::Issuer;
     use rcgen::KeyPair;
     use rcgen::KeyUsagePurpose;
+    use rcgen::PublicKeyData;
     use rustls::RootCertStore;
     use rustls::pki_types::CertificateDer;
     use rustls::pki_types::PrivateKeyDer;
@@ -878,6 +881,7 @@ mod tests {
         ];
         let root_key = KeyPair::generate().unwrap();
         let root = root_params.self_signed(&root_key).unwrap();
+        let root_issuer = Issuer::from_params(&root_params, &root_key);
 
         let mut intermediate_params = CertificateParams::new(Vec::<String>::new()).unwrap();
         intermediate_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -888,15 +892,16 @@ mod tests {
         ];
         let intermediate_key = KeyPair::generate().unwrap();
         let intermediate = intermediate_params
-            .signed_by(&intermediate_key, &root, &root_key)
+            .signed_by(&intermediate_key, &root_issuer)
             .unwrap();
+        let intermediate_issuer = Issuer::from_params(&intermediate_params, &intermediate_key);
 
         let mut leaf_params = CertificateParams::new(Vec::<String>::new()).unwrap();
         leaf_params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
         leaf_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
         let leaf_key = KeyPair::generate().unwrap();
         let leaf = leaf_params
-            .signed_by(&leaf_key, &intermediate, &intermediate_key)
+            .signed_by(&leaf_key, &intermediate_issuer)
             .unwrap();
 
         ClientCertificateChain {
@@ -1197,16 +1202,80 @@ mod tests {
         server.await.unwrap();
     }
 
-    /// An external key signs its self-signed certificate and the TLS handshake, which
-    /// a server verifying both accepts.
+    /// Every supported algorithm of an external key signs its self-signed certificate
+    /// and the TLS handshake, which a server verifying both accepts.
     #[tokio::test]
     async fn external_key_authenticates_with_its_self_signed_certificate_for_mtls() {
-        let key = software_external_key();
-        let certificate = nexigon_cert::generate_self_signed_certificate_for(&key).unwrap();
-        let identity = ClientIdentity::from_external_key(&certificate.to_pem(), key).unwrap();
+        for algorithm in ALL_ALGORITHMS {
+            let key = software_external_key(algorithm);
+            let certificate = nexigon_cert::generate_self_signed_certificate_for(&key).unwrap();
+            let identity = ClientIdentity::from_external_key(&certificate.to_pem(), key).unwrap();
+            assert!(
+                authenticates_for_mtls(identity, certificate.to_der()).await,
+                "{algorithm} key failed to authenticate",
+            );
+        }
+    }
 
-        let (address, accepted, server) =
-            mtls_server(CertificateDer::from(certificate.to_der())).await;
+    /// Every supported algorithm of a generated key file authenticates with its
+    /// self-signed certificate.
+    #[tokio::test]
+    async fn generated_key_authenticates_with_its_self_signed_certificate_for_mtls() {
+        for algorithm in ALL_ALGORITHMS {
+            let (certificate, private_key) =
+                nexigon_cert::generate_self_signed_certificate_with(algorithm);
+            let identity = ClientIdentity::from_pem(&certificate.to_pem(), &private_key).unwrap();
+            assert!(
+                authenticates_for_mtls(identity, certificate.to_der()).await,
+                "{algorithm} key failed to authenticate",
+            );
+        }
+    }
+
+    /// A certificate for another key is rejected for an external key.
+    #[test]
+    fn external_key_rejects_a_certificate_for_another_key() {
+        let (certificate, _) = nexigon_cert::generate_self_signed_certificate();
+
+        assert!(matches!(
+            ClientIdentity::from_external_key(
+                &certificate.to_pem(),
+                software_external_key(SignatureAlgorithm::EcdsaP256Sha256)
+            ),
+            Err(InvalidPemError::InvalidPrivateKey(_))
+        ));
+    }
+
+    /// A signature by another key of the same algorithm fails instead of reaching the
+    /// server.
+    #[test]
+    fn external_key_rejects_signatures_by_another_key() {
+        let key = software_external_key(SignatureAlgorithm::MlDsa65);
+        let other_key = software_external_key(SignatureAlgorithm::MlDsa65);
+        let key = nexigon_cert::ExternalKey::new(
+            key.public_key_der(),
+            Arc::new(ExternalKeySigner(other_key)),
+        )
+        .unwrap();
+
+        let error = key.sign(b"message").unwrap_err();
+        assert!(
+            error.is::<nexigon_cert::InvalidSignatureError>(),
+            "unexpected error: {error}",
+        );
+    }
+
+    const ALL_ALGORITHMS: [SignatureAlgorithm; 5] = [
+        SignatureAlgorithm::EcdsaP256Sha256,
+        SignatureAlgorithm::EcdsaP384Sha384,
+        SignatureAlgorithm::MlDsa44,
+        SignatureAlgorithm::MlDsa65,
+        SignatureAlgorithm::MlDsa87,
+    ];
+
+    /// Connect with the identity to a server that trusts only the certificate.
+    async fn authenticates_for_mtls(identity: ClientIdentity, certificate_der: Vec<u8>) -> bool {
+        let (address, accepted, server) = mtls_server(CertificateDer::from(certificate_der)).await;
         let connection = builder(
             Url::parse(&format!("https://localhost:{}", address.port())).unwrap(),
             UserToken::generate(),
@@ -1216,45 +1285,64 @@ mod tests {
         .connect()
         .await
         .unwrap();
-        assert!(accepted.await.unwrap());
+        let accepted = accepted.await.unwrap();
         drop(connection);
         server.await.unwrap();
-    }
-
-    /// A certificate for another key is rejected for an external key.
-    #[test]
-    fn external_key_rejects_a_certificate_for_another_key() {
-        let (certificate, _) = nexigon_cert::generate_self_signed_certificate();
-
-        assert!(matches!(
-            ClientIdentity::from_external_key(&certificate.to_pem(), software_external_key()),
-            Err(InvalidPemError::InvalidPrivateKey(_))
-        ));
+        accepted
     }
 
     /// Signer backed by an in-memory key.
     #[derive(Debug)]
-    struct SoftwareSigner(Arc<dyn rustls::sign::SigningKey>);
+    struct SoftwareSigner {
+        key: Arc<dyn rustls::sign::SigningKey>,
+        scheme: rustls::SignatureScheme,
+    }
 
     impl nexigon_cert::Signer for SoftwareSigner {
         fn sign(&self, message: &[u8]) -> Result<Vec<u8>, nexigon_cert::SignError> {
-            let signer = self
-                .0
-                .choose_scheme(&[rustls::SignatureScheme::ECDSA_NISTP256_SHA256])
-                .unwrap();
+            let signer = self.key.choose_scheme(&[self.scheme]).unwrap();
             Ok(signer.sign(message)?)
         }
     }
 
-    fn software_external_key() -> nexigon_cert::ExternalKey {
-        let key_pair = KeyPair::generate().unwrap();
-        let signing_key = rustls::crypto::aws_lc_rs::sign::any_ecdsa_type(
+    /// Signer that signs with another external key.
+    #[derive(Debug)]
+    struct ExternalKeySigner(nexigon_cert::ExternalKey);
+
+    impl nexigon_cert::Signer for ExternalKeySigner {
+        fn sign(&self, message: &[u8]) -> Result<Vec<u8>, nexigon_cert::SignError> {
+            self.0.sign(message)
+        }
+    }
+
+    fn software_external_key(algorithm: SignatureAlgorithm) -> nexigon_cert::ExternalKey {
+        let (rcgen_algorithm, scheme) = match algorithm {
+            SignatureAlgorithm::EcdsaP256Sha256 => (
+                &rcgen::PKCS_ECDSA_P256_SHA256,
+                rustls::SignatureScheme::ECDSA_NISTP256_SHA256,
+            ),
+            SignatureAlgorithm::EcdsaP384Sha384 => (
+                &rcgen::PKCS_ECDSA_P384_SHA384,
+                rustls::SignatureScheme::ECDSA_NISTP384_SHA384,
+            ),
+            SignatureAlgorithm::MlDsa44 => {
+                (&rcgen::PKCS_ML_DSA_44, rustls::SignatureScheme::ML_DSA_44)
+            }
+            SignatureAlgorithm::MlDsa65 => {
+                (&rcgen::PKCS_ML_DSA_65, rustls::SignatureScheme::ML_DSA_65)
+            }
+            SignatureAlgorithm::MlDsa87 => {
+                (&rcgen::PKCS_ML_DSA_87, rustls::SignatureScheme::ML_DSA_87)
+            }
+        };
+        let key_pair = KeyPair::generate_for(rcgen_algorithm).unwrap();
+        let key = rustls::crypto::aws_lc_rs::sign::any_supported_type(
             &PrivateKeyDer::try_from(key_pair.serialize_der()).unwrap(),
         )
         .unwrap();
         nexigon_cert::ExternalKey::new(
-            &key_pair.public_key_der(),
-            Arc::new(SoftwareSigner(signing_key)),
+            &key_pair.subject_public_key_info(),
+            Arc::new(SoftwareSigner { key, scheme }),
         )
         .unwrap()
     }

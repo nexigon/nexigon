@@ -36,6 +36,12 @@ record Config {
     ///
     /// Must not be set together with `signer`.
     ssl_key?: PathBuf,
+    /// Algorithm of the device private key that the agent generates (defaults to
+    /// `ecdsa-p256`).
+    ///
+    /// Applies only when neither the key nor the certificate exists yet. Must not be
+    /// set together with `signer`.
+    ssl_key_algorithm?: KeyAlgorithm,
     /// Signer script for a device private key held by hardware, used instead
     /// of `ssl-key`.
     signer?: SignerConfig,
@@ -69,6 +75,26 @@ record Config {
     provisioning?: ProvisioningConfig,
     /// Integrations with other software on the device.
     integrations?: IntegrationsConfig,
+}
+
+/// Algorithm of a generated device private key.
+#[json(tagged = externally)]
+variant KeyAlgorithm {
+    /// ECDSA with curve P-256.
+    #[json(name = "ecdsa-p256")]
+    EcdsaP256,
+    /// ECDSA with curve P-384.
+    #[json(name = "ecdsa-p384")]
+    EcdsaP384,
+    /// ML-DSA-44, a post-quantum signature algorithm specified in FIPS 204.
+    #[json(name = "ml-dsa-44")]
+    MlDsa44,
+    /// ML-DSA-65, a post-quantum signature algorithm specified in FIPS 204.
+    #[json(name = "ml-dsa-65")]
+    MlDsa65,
+    /// ML-DSA-87, a post-quantum signature algorithm specified in FIPS 204.
+    #[json(name = "ml-dsa-87")]
+    MlDsa87,
 }
 
 /// Signer script for a device private key held by hardware.

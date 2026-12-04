@@ -48,6 +48,7 @@ use jiff::Timestamp;
 use nexigon_agent_protocol::AGENT_HELLO_VERSION;
 use nexigon_agent_protocol::AgentHello;
 use nexigon_agent_protocol::encode_agent_hello;
+use nexigon_cert::SignatureAlgorithm;
 use nexigon_client::ClientBuilder;
 use nexigon_client::ClientIdentity;
 use nexigon_client::ClientToken;
@@ -97,6 +98,7 @@ pub use run::run;
 pub use run::run_with_connection;
 
 use crate::config::Config;
+use crate::config::KeyAlgorithm;
 use crate::config::MultiplexSettings;
 use crate::config::SignerConfig;
 use crate::reconnect::Reconnector;
@@ -337,6 +339,9 @@ async fn load_signer_identity(
     if config.ssl_key.is_some() {
         bail!("set either ssl-key or signer, not both");
     }
+    if config.ssl_key_algorithm.is_some() {
+        bail!("ssl-key-algorithm does not apply to a signer, whose key is created in hardware");
+    }
     let key = signer::load_signer_key(signer, config_dir)
         .await
         .context("cannot load device key from signer")?;
@@ -394,6 +399,10 @@ async fn load_pem_identity(
             generate_device_identity_files(
                 cert_path,
                 &key_path,
+                config
+                    .ssl_key_algorithm
+                    .as_ref()
+                    .unwrap_or(&KeyAlgorithm::EcdsaP256),
                 config.ssl_cert.is_none(),
                 config.ssl_key.is_none(),
             )
@@ -415,10 +424,18 @@ async fn load_pem_identity(
 async fn generate_device_identity_files(
     cert_path: &Path,
     key_path: &Path,
+    algorithm: &KeyAlgorithm,
     protect_cert_parent: bool,
     protect_key_parent: bool,
 ) -> anyhow::Result<()> {
-    let (certificate, key) = nexigon_cert::generate_self_signed_certificate();
+    let algorithm = match algorithm {
+        KeyAlgorithm::EcdsaP256 => SignatureAlgorithm::EcdsaP256Sha256,
+        KeyAlgorithm::EcdsaP384 => SignatureAlgorithm::EcdsaP384Sha384,
+        KeyAlgorithm::MlDsa44 => SignatureAlgorithm::MlDsa44,
+        KeyAlgorithm::MlDsa65 => SignatureAlgorithm::MlDsa65,
+        KeyAlgorithm::MlDsa87 => SignatureAlgorithm::MlDsa87,
+    };
+    let (certificate, key) = nexigon_cert::generate_self_signed_certificate_with(algorithm);
     nexigon_common::secure_file::write_private(key_path, key, protect_key_parent)
         .await
         .context("cannot create private key securely")?;
@@ -632,6 +649,7 @@ mod credential_file_tests {
 
     use tempfile::tempdir;
 
+    use super::KeyAlgorithm;
     use super::generate_device_identity_files;
     use super::load_config;
     use super::private_file_exists;
@@ -643,7 +661,7 @@ mod credential_file_tests {
         let cert_path = identity_dir.join("cert.pem");
         let key_path = identity_dir.join("key.pem");
 
-        generate_device_identity_files(&cert_path, &key_path, true, true)
+        generate_device_identity_files(&cert_path, &key_path, &KeyAlgorithm::EcdsaP256, true, true)
             .await
             .unwrap();
 

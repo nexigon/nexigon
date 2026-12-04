@@ -16,6 +16,9 @@ impl SigningKey for ExternalSigningKey {
         let scheme = match self.0.algorithm() {
             SignatureAlgorithm::EcdsaP256Sha256 => SignatureScheme::ECDSA_NISTP256_SHA256,
             SignatureAlgorithm::EcdsaP384Sha384 => SignatureScheme::ECDSA_NISTP384_SHA384,
+            SignatureAlgorithm::MlDsa44 => SignatureScheme::ML_DSA_44,
+            SignatureAlgorithm::MlDsa65 => SignatureScheme::ML_DSA_65,
+            SignatureAlgorithm::MlDsa87 => SignatureScheme::ML_DSA_87,
         };
         offered.contains(&scheme).then(|| {
             Box::new(ExternalSigner {
@@ -34,6 +37,11 @@ impl SigningKey for ExternalSigningKey {
             SignatureAlgorithm::EcdsaP256Sha256 | SignatureAlgorithm::EcdsaP384Sha384 => {
                 rustls::SignatureAlgorithm::ECDSA
             }
+            // TLS 1.2 has no ML-DSA, so its algorithm registry has no entry. Rustls
+            // reports ML-DSA keys in the same way.
+            SignatureAlgorithm::MlDsa44
+            | SignatureAlgorithm::MlDsa65
+            | SignatureAlgorithm::MlDsa87 => rustls::SignatureAlgorithm::Unknown(0),
         }
     }
 }
