@@ -9,7 +9,8 @@
 //! checks are delayed randomly, like the checks of system updates. The
 //! [`commands`] start, stop, roll back, and remove apps that the configuration
 //! does not manage. The [`logs`] command returns the most recent log records of
-//! an app.
+//! an app. With `allow-exports`, the checks report the exports of the apps and
+//! the agent permits TCP forwarding to their ports (see [`AppExportPorts`]).
 //!
 //! The agent changes apps only while it holds the device lock that it shares
 //! with the system update integration, so that a reboot into a new system does
@@ -38,10 +39,12 @@ use crate::reconcile::wait_for_check;
 
 mod check;
 pub(crate) mod commands;
+mod exports;
 pub(crate) mod logs;
 mod rugix;
 
 use check::Checker;
+pub(crate) use exports::AppExportPorts;
 
 /// Device command that requests an immediate check.
 pub(crate) const CHECK_COMMAND: &str = "nexigon.rugix-apps.check";
@@ -59,6 +62,9 @@ pub(crate) struct AppControl {
     /// Apps that the configuration lists, as of the last check, or `None`
     /// before the first check read the configuration.
     managed: Arc<std::sync::Mutex<Option<BTreeSet<String>>>>,
+    /// Ports of the exports of the apps, as of the last check or a later
+    /// confirmation with Rugix Ctrl.
+    exports: AppExportPorts,
 }
 
 impl AppControl {
@@ -68,6 +74,12 @@ impl AppControl {
             device_lock,
             ..Self::default()
         }
+    }
+
+    /// Ports of the exports of the apps, to which the agent permits TCP
+    /// forwarding with `allow-exports`.
+    pub(crate) fn exports(&self) -> &AppExportPorts {
+        &self.exports
     }
 
     fn managed_apps(&self) -> Option<BTreeSet<String>> {
@@ -98,6 +110,9 @@ pub(crate) struct RugixAppsSettings {
     /// Number of previously active generations to keep, unless the `gc`
     /// policy sets it.
     gc_keep: u32,
+    /// Report the exports of the apps and permit TCP forwarding to their
+    /// ports.
+    pub(crate) allow_exports: bool,
 }
 
 /// Read the Rugix Apps settings from the agent configuration, if enabled.
@@ -128,6 +143,7 @@ pub(crate) fn settings(config: &Config) -> Option<RugixAppsSettings> {
             .as_ref()
             .and_then(|gc| gc.keep)
             .unwrap_or(DEFAULT_GC_KEEP),
+        allow_exports: apps.allow_exports.unwrap_or(false),
     })
 }
 

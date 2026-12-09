@@ -349,6 +349,13 @@ record RugixAppsConfig {
     ///
     /// The `gc` policy in `dev.nexigon.rugix-apps.config` overrides it.
     gc?: RugixAppsGcConfig,
+    /// Permit TCP forwarding to the ports of the exports that the active
+    /// generation of an app declares in its manifest (defaults to false).
+    ///
+    /// The agent also reports these exports in `dev.nexigon.rugix-apps.status`,
+    /// so that Nexigon Hub can link them to their apps. Without this setting,
+    /// only the agent configuration decides which ports can be reached.
+    allow_exports?: bool,
 }
 
 /// Removal of old app versions with `rugix-ctrl apps gc`.
@@ -574,13 +581,45 @@ variant ExportConfig {
 }
 
 /// HTTP export configuration.
+///
+/// Describes a service like an export in the manifest of a Rugix app. An export
+/// requires `id` or the deprecated `name`.
 #[json(rename_all = "kebab-case")]
 record HttpExportConfig {
-    /// Name of the export.
-    name: string,
+    /// Stable identifier of the export, unique among the exports of the
+    /// configuration.
+    ///
+    /// Lowercase letters, digits, and hyphens, starting with a letter.
+    #[validate(
+        { 1 <= _.size <= 63 },
+        message = "Export identifier must be between 1 and 63 characters."
+    )]
+    #[validate(
+        { matches(_, "^[a-z][a-z0-9-]*$") },
+        message = "Export identifier must consist of lowercase letters, digits, and hyphens and start with a letter."
+    )]
+    id?: string,
+    /// Name shown to users.
+    ///
+    /// Defaults to `name`, if set, and to `id` otherwise.
+    #[validate(
+        { 1 <= _.size <= 64 },
+        message = "Title must be between 1 and 64 characters."
+    )]
+    title?: string,
+    /// Name of the export, shown to users.
+    #[deprecated(
+        since = "0.8",
+        note = "Use `id` and `title`.",
+        remove_in = "1.0"
+    )]
+    name?: string,
     /// Localhost port the service listens on; also authorizes raw TCP forwarding.
     port: u16,
-    /// URL path prefix for the service. Does not restrict TCP forwarding.
+    /// Path that clients open. Does not restrict TCP forwarding.
+    ///
+    /// Starts with a single `/` and contains no query, fragment, or whitespace.
+    /// The agent ignores other paths with a warning. Defaults to `/`.
     path?: string,
 }
 

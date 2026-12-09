@@ -205,6 +205,43 @@ record RugixAppStatus {
     next_attempt_at?: Timestamp,
     /// Live status of the app's workload, as reported by Rugix Ctrl.
     workload?: RugixAppWorkloadStatus,
+    /// Services that the active generation of the app offers for access from
+    /// outside the device, in the order of its manifest.
+    ///
+    /// The first export is the app's primary interface. The integration reports
+    /// only exports to whose ports it permits TCP forwarding, which the agent
+    /// configuration enables with `allow-exports`.
+    exports?: [RugixAppExport],
+}
+
+/// Service that an app offers for access from outside the device.
+#[json(tag = "protocol", rename_all = "lowercase")]
+variant RugixAppExport {
+    /// HTTP service.
+    Http: RugixAppHttpExport,
+    /// Export with a protocol that a later version defines.
+    #[json(fallback)]
+    Other: RugixAppExportOther,
+}
+
+/// Export of an HTTP service.
+record RugixAppHttpExport {
+    /// Stable identifier of the export, unique within the app.
+    id: string,
+    /// Name shown to users.
+    title: string,
+    /// Port on which the service accepts connections on `127.0.0.1`.
+    port: u16,
+    /// Path that clients open.
+    path: string,
+}
+
+/// Export with a protocol that a later version defines.
+record RugixAppExportOther {
+    /// Protocol of the export.
+    protocol: string,
+    /// Stable identifier of the export, unique within the app.
+    id: string,
 }
 
 /// Optional feature of the Rugix Apps contract.

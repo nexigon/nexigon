@@ -13,7 +13,8 @@ use nexigon_api::types::properties::YoctoSystemInfo;
 use reportify::ResultExt;
 
 use crate::config::Config;
-use crate::config::ExportConfig;
+use crate::config::exports::HttpExport;
+use crate::config::exports::checked_exports;
 
 /// Gather available system information for `dev.nexigon.system.info` property.
 pub fn get_system_info(config: &Config) -> SystemInfo {
@@ -45,10 +46,13 @@ pub fn get_system_info(config: &Config) -> SystemInfo {
             available_space: disk.available_space(),
         })
         .collect();
-    let exports = config
-        .exports
-        .as_ref()
-        .map(|exports| exports.iter().map(convert_export).collect::<Vec<_>>());
+    let exports = config.exports.is_some().then(|| {
+        checked_exports(config)
+            .iter()
+            .flatten()
+            .map(export_info)
+            .collect::<Vec<_>>()
+    });
     SystemInfo {
         name: sysinfo::System::name().map(Into::into),
         version: sysinfo::System::long_os_version().map(Into::into),
@@ -68,15 +72,20 @@ pub fn get_system_info(config: &Config) -> SystemInfo {
     }
 }
 
-/// Convert [`ExportConfig`] to [`ExportInfo`].
-fn convert_export(export: &ExportConfig) -> ExportInfo {
-    match export {
-        ExportConfig::Http(config) => ExportInfo::Http(HttpExportInfo {
-            name: config.name.clone(),
-            port: config.port,
-            path: config.path.clone(),
-        }),
-    }
+/// Information about an export that the agent applies.
+///
+/// Reports the title also as the deprecated `name`, which earlier versions of
+/// Nexigon Hub show.
+fn export_info(export: &HttpExport<'_>) -> ExportInfo {
+    #[allow(deprecated, reason = "reported for earlier versions of Nexigon Hub")]
+    let info = HttpExportInfo {
+        id: export.id.map(Into::into),
+        title: Some(export.title.into()),
+        name: export.title.into(),
+        port: export.config.port,
+        path: export.path.map(Into::into),
+    };
+    ExportInfo::Http(info)
 }
 
 /// Get Rugix-specific system information (if available).

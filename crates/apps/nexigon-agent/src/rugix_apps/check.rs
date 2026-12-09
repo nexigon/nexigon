@@ -66,6 +66,7 @@ use super::RugixAppsSettings;
 use super::rugix::AppBundle;
 use super::rugix::AppInfo;
 use super::rugix::RugixApps;
+use super::rugix::exported_ports;
 use crate::hub_link::HubExecutor;
 use crate::reconcile::WindowGate;
 use crate::reconcile::error_delay;
@@ -886,6 +887,7 @@ impl Checker {
     /// Fails with [`StatusConflict`] if it changed, unless this check changed
     /// the device. Then the status replaces the changed one.
     async fn publish(&mut self, status: &RugixAppsStatus) -> anyhow::Result<()> {
+        let status = &self.permit_exports(status);
         let write = match self
             .hub
             .set_property(STATUS_PROPERTY, status, self.status_version)
@@ -904,6 +906,32 @@ impl Checker {
         // unconditional.
         self.status_version = version;
         Ok(())
+    }
+
+    /// Permit TCP forwarding to the ports of the exports in a status and
+    /// return the status with the exports that the agent permits.
+    ///
+    /// Without `allow-exports`, the agent permits no exports.
+    fn permit_exports(&self, status: &RugixAppsStatus) -> RugixAppsStatus {
+        let mut status = status.clone();
+        if !self.settings.allow_exports {
+            status.apps = status
+                .apps
+                .iter()
+                .map(|(name, app)| (name.clone(), app.clone().with_exports(None)))
+                .collect();
+        }
+        self.control.exports().update(
+            status
+                .apps
+                .iter()
+                .map(|(name, app)| {
+                    let exports = app.exports.as_deref().unwrap_or_default();
+                    (name.to_string(), exported_ports(exports))
+                })
+                .collect(),
+        );
+        status
     }
 
     /// Emit an app event, logging failures instead of interrupting the check.
@@ -1083,6 +1111,11 @@ fn observed(app_status: RugixAppStatus, info: &AppInfo) -> RugixAppStatus {
             generation.and_then(|generation| info.version_of(generation).cloned()),
         )
         .with_workload(Some(info.workload()))
+        .with_exports(
+            Some(info.exports())
+                .filter(|exports| !exports.is_empty())
+                .map(Into::into),
+        )
 }
 
 /// Defer switching a running app to a new version while its maintenance window

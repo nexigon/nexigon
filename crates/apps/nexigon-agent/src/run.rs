@@ -62,6 +62,7 @@ use crate::operations::OperationPoller;
 use crate::reconnect::Reconnector;
 use crate::reconnect::reconnect_settings;
 use crate::rugix_apps::AppControl;
+use crate::rugix_apps::AppExportPorts;
 use crate::rugix_apps::commands::AppCommand;
 use crate::system_info::get_system_info;
 use crate::system_updates::SystemUpdates;
@@ -289,6 +290,7 @@ pub(crate) async fn run_sessions(
         mut ready,
         system_updates,
     } = options;
+    crate::config::exports::log_export_problems(&config);
 
     // Without valid settings, the agent runs without system updates.
     let mut system_updates = system_updates.or_else(|| {
@@ -362,9 +364,15 @@ pub(crate) async fn run_sessions(
     let command_registry = command_registry.map(Arc::new);
     let command_slots = command_slots();
     let endpoints = SessionEndpoints {
-        config: config.clone(),
-        command_registry: command_registry.clone(),
-        docker: docker.clone(),
+        services: ChannelServices {
+            config: config.clone(),
+            command_registry: command_registry.clone(),
+            docker: docker.clone(),
+            app_exports: app_updates
+                .as_ref()
+                .filter(|settings| settings.allow_exports)
+                .map(|_| app_control.exports().clone()),
+        },
         command_slots: command_slots.clone(),
         supervisor_queue_capacity: crate::config::multiplex_settings(&config)
             .context("invalid multiplex configuration")?
@@ -647,13 +655,21 @@ pub(crate) async fn run_sessions(
 
 /// Configuration and limits shared by all sessions.
 struct SessionEndpoints {
-    config: Arc<Config>,
-    command_registry: Option<Arc<CommandRegistry>>,
-    docker: Option<Arc<Docker>>,
+    services: ChannelServices,
     command_slots: Arc<Semaphore>,
     supervisor_queue_capacity: usize,
     /// Time allowed for identifying the device after connecting.
     connect_timeout: Duration,
+}
+
+/// Configuration and integrations that the channels of a connection use.
+#[derive(Clone)]
+struct ChannelServices {
+    config: Arc<Config>,
+    command_registry: Option<Arc<CommandRegistry>>,
+    docker: Option<Arc<Docker>>,
+    /// Ports of app exports to which the agent permits TCP forwarding, if any.
+    app_exports: Option<AppExportPorts>,
 }
 
 /// Tasks serving the channels of one connection.
@@ -737,9 +753,7 @@ impl SessionTasks {
                 TaskKind::Connection,
                 run_connection_event_loop(
                     connection,
-                    endpoints.config.clone(),
-                    endpoints.command_registry.clone(),
-                    endpoints.docker.clone(),
+                    endpoints.services.clone(),
                     EndpointLimits::new(endpoints.command_slots.clone()),
                     task_tx.clone(),
                     cancellation.clone(),
@@ -1012,9 +1026,7 @@ fn notify_handler(requested: Arc<Notify>) -> BuiltinHandler {
 
 async fn run_connection_event_loop<S, E>(
     connection: S,
-    config: Arc<Config>,
-    command_registry: Option<Arc<CommandRegistry>>,
-    docker: Option<Arc<Docker>>,
+    services: ChannelServices,
     limits: EndpointLimits,
     task_tx: mpsc::Sender<SupervisedTask>,
     cancellation: CancellationToken,
@@ -1037,9 +1049,7 @@ where
                     Ok(ConnectionEvent::RequestChannel(request)) => {
                         handle_channel_request(
                             request,
-                            &config,
-                            command_registry.as_ref(),
-                            docker.as_ref(),
+                            &services,
                             &limits,
                             &task_tx,
                             &cancellation,
@@ -1059,13 +1069,15 @@ where
 
 fn handle_channel_request(
     request: nexigon_multiplex::ChannelRequest,
-    config: &Arc<Config>,
-    command_registry: Option<&Arc<CommandRegistry>>,
-    docker: Option<&Arc<Docker>>,
+    services: &ChannelServices,
     limits: &EndpointLimits,
     task_tx: &mpsc::Sender<SupervisedTask>,
     cancellation: &CancellationToken,
 ) {
+    let config = &services.config;
+    let command_registry = services.command_registry.as_ref();
+    let docker = services.docker.as_ref();
+    let app_exports = services.app_exports.as_ref();
     let endpoint = match std::str::from_utf8(request.endpoint()) {
         Ok(endpoint) => endpoint,
         Err(_) => {
@@ -1084,24 +1096,32 @@ fn handle_channel_request(
             request.reject(b"invalid TCP forwarding endpoint");
             return;
         }
-        if !crate::config::tcp_forwarding_allowed(config, port) {
+        // Ports that only app exports permit require a confirmation with Rugix
+        // Ctrl.
+        let app_exports = if crate::config::tcp_forwarding_allowed(config, port) {
+            None
+        } else if let Some(app_exports) = app_exports {
+            Some(app_exports.clone())
+        } else {
             request.reject(b"TCP forwarding port is not allowed");
             return;
-        }
+        };
         let Ok(task_slot) = task_tx.clone().try_reserve_owned() else {
             request.reject(b"agent task queue is full");
             return;
         };
-        task_slot.send(SupervisedTask::new(
-            TaskKind::TcpConnect,
-            connect_tcp_forwarding(
-                request,
-                port,
-                limits.tcp_connect_timeout,
-                task_tx.clone(),
-                cancellation.clone(),
-            ),
-        ));
+        let tcp_connect_timeout = limits.tcp_connect_timeout;
+        let task_tx = task_tx.clone();
+        let cancellation = cancellation.clone();
+        task_slot.send(SupervisedTask::new(TaskKind::TcpConnect, async move {
+            if let Some(app_exports) = app_exports
+                && !app_exports.permits(port).await
+            {
+                request.reject(b"TCP forwarding port is not allowed");
+                return Ok(());
+            }
+            connect_tcp_forwarding(request, port, tcp_connect_timeout, task_tx, cancellation).await
+        }));
         return;
     }
 
@@ -1423,6 +1443,7 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     use super::AppControl;
+    use super::ChannelServices;
     use super::EndpointLimits;
     #[cfg(target_os = "linux")]
     use super::MAX_CONCURRENT_TERMINALS;
@@ -1613,9 +1634,12 @@ mod tests {
                         async move {
                             run_connection_event_loop(
                                 agent_connection,
-                                config,
-                                None,
-                                None,
+                                ChannelServices {
+                                    config,
+                                    command_registry: None,
+                                    docker: None,
+                                    app_exports: None,
+                                },
                                 limits,
                                 task_tx,
                                 cancellation,

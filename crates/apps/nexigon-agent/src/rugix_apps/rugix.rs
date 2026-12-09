@@ -5,11 +5,14 @@
 //! [`AppInfo::generation_of`] uses to find the generation of a version.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use anyhow::Context;
 use jiff::Timestamp;
 use nexigon_api::types::repositories::PackageVersionAsset;
 use nexigon_api::types::repositories::PackageVersionId;
+use nexigon_api::types::rugix_apps::RugixAppExport;
+use nexigon_api::types::rugix_apps::RugixAppHttpExport;
 use nexigon_api::types::rugix_apps::RugixAppLogRecord;
 use nexigon_api::types::rugix_apps::RugixAppWorkloadMessage;
 use nexigon_api::types::rugix_apps::RugixAppWorkloadStatus;
@@ -162,9 +165,38 @@ pub(crate) struct AppInfo {
     status: RugixWorkloadStatus,
     lifecycle: Lifecycle,
     generations: Vec<Generation>,
+    /// Exports of the current generation, which Rugix Ctrl reports since it
+    /// supports exports.
+    #[serde(default)]
+    exports: Vec<Export>,
 }
 
 impl AppInfo {
+    /// Exports of the active generation with a protocol that the agent
+    /// supports, in the order of the app's manifest.
+    pub(crate) fn exports(&self) -> Vec<RugixAppExport> {
+        if !self.is_active() {
+            return Vec::new();
+        }
+        self.exports
+            .iter()
+            .filter_map(|export| match export {
+                Export::Http(http) => Some(RugixAppExport::Http(RugixAppHttpExport::new(
+                    http.id.clone(),
+                    http.title.clone(),
+                    http.port,
+                    http.path.clone(),
+                ))),
+                Export::Other => None,
+            })
+            .collect()
+    }
+
+    /// Ports of the exports of the active generation.
+    pub(crate) fn exported_ports(&self) -> BTreeSet<u16> {
+        exported_ports(&self.exports())
+    }
+
     /// Whether a generation of the app is active.
     pub(crate) fn is_active(&self) -> bool {
         matches!(
@@ -248,6 +280,35 @@ enum RugixWorkloadStatus {
     },
     #[serde(other)]
     Unknown,
+}
+
+/// Ports of HTTP exports.
+pub(crate) fn exported_ports(exports: &[RugixAppExport]) -> BTreeSet<u16> {
+    exports
+        .iter()
+        .filter_map(|export| match export {
+            RugixAppExport::Http(http) => Some(http.port),
+            RugixAppExport::Other(_) => None,
+        })
+        .collect()
+}
+
+/// Export of an app in the output of `rugix-ctrl apps info`.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "protocol", rename_all = "lowercase")]
+enum Export {
+    Http(HttpExport),
+    /// Export with a protocol of a later version, which the agent skips.
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, Deserialize)]
+struct HttpExport {
+    id: String,
+    title: String,
+    port: u16,
+    path: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -402,5 +463,38 @@ mod tests {
 
         let starting = info(r#"{"state":"starting","generation":2}"#);
         assert!(!starting.is_halted());
+    }
+
+    /// Exports of the active generation are reported in their order, exports
+    /// with a protocol of a later version are skipped, and an app without an
+    /// active generation exports nothing.
+    #[test]
+    fn exports_from_app_info() {
+        let info = |lifecycle: &str| -> AppInfo {
+            serde_json::from_str(&format!(
+                r#"{{"name":"dashboard","status":{{"state":"running"}},
+                "lifecycle":{lifecycle},"generations":[],"exports":[
+                {{"protocol":"http","id":"web","title":"Web","port":8080,"path":"/"}},
+                {{"protocol":"tcp","id":"ssh","port":22}},
+                {{"protocol":"http","id":"docs","title":"Docs","port":8081,
+                    "path":"/docs/","extensions":{{"x-nexigon":{{}}}}}}]}}"#
+            ))
+            .unwrap()
+        };
+
+        let active = info(r#"{"state":"active","generation":1}"#);
+        let ids = active
+            .exports()
+            .into_iter()
+            .map(|export| match export {
+                RugixAppExport::Http(http) => http.id.to_string(),
+                RugixAppExport::Other(other) => other.id.to_string(),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(ids, ["web", "docs"]);
+        assert_eq!(active.exported_ports(), BTreeSet::from([8080, 8081]));
+
+        let inactive = info(r#"{"state":"inactive"}"#);
+        assert!(inactive.exports().is_empty());
     }
 }

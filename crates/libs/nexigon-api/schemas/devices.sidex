@@ -422,6 +422,19 @@ record IssueDeviceHttpProxyTokenAction {
         message = "Port must be between 1 and 65535."
     )]
     port?: u16,
+    /// Path that the proxy URL opens, such as the path of an export.
+    ///
+    /// Defaults to `/`. Does not restrict the paths that the token gives access
+    /// to.
+    #[validate(
+        { _.size <= 1024 },
+        message = "Path must be at most 1024 characters."
+    )]
+    #[validate(
+        { matches(_, "^/([^/?#\\s][^?#\\s]*)?$") },
+        message = "Path must start with a single `/` and must not contain a query, a fragment, or whitespace."
+    )]
+    path?: string,
     /// Redirect URL in case the token is expired or invalid.
     #[validate(
         { 1 <= _.size <= 2048 },
@@ -477,6 +490,11 @@ record ValidateDeviceHttpProxyTokenSuccess {
     hostname?: string,
     /// Device port to proxy to.
     port?: u16,
+    /// Path that the proxy URL opens.
+    ///
+    /// Missing on proxy tokens issued before paths were introduced, which open
+    /// `/`.
+    path?: string,
 }
 
 /// Publish events of a device.

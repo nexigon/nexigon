@@ -2,11 +2,14 @@
 //!
 //! Exposes the Sidex-generated [`Config`] and related types, plus helpers that
 //! determine which forwarding and terminal requests the configuration permits.
+//! [`exports`] checks the configured exports.
 
 sidex::include_bundle!(
     #[allow(warnings)]
     nexigon_agent as generated
 );
+pub(crate) mod exports;
+
 pub use generated::commands;
 pub use generated::config::*;
 pub use generated::firewall;
@@ -84,11 +87,10 @@ pub fn tcp_forwarding_allowed(config: &Config, port: u16) -> bool {
     if port == 0 {
         return false;
     }
-    let exported = config.exports.as_ref().is_some_and(|exports| {
-        exports.iter().any(|export| match export {
-            ExportConfig::Http(http) => http.port == port,
-        })
-    });
+    let exported = exports::checked_exports(config)
+        .iter()
+        .flatten()
+        .any(|export| export.config.port == port);
     exported
         || config.forwarding.as_ref().is_some_and(|forwarding| {
             forwarding.enabled == Some(true)

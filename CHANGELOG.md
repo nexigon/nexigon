@@ -77,6 +77,19 @@
   change under a checkpoint and verifies a fresh connection to Nexigon Hub
   before saving the profile. `protected-interfaces` keeps named interfaces
   under local control.
+- Report the exports of Rugix apps, such as their web interfaces, in
+  `dev.nexigon.rugix-apps.status` and permit TCP forwarding to their ports
+  with `allow-exports = true` in `[integrations.rugix.apps]`. Apps declare
+  exports in their manifest, which Rugix Ctrl reports for the active
+  generation. Before forwarding a new connection to a port that only an app
+  export permits, the Agent confirms with Rugix Ctrl that the app still exports
+  it, unless it did so in the last 10 seconds.
+- Describe `[[exports]]` in the agent configuration like the exports of Rugix
+  apps, with `id` and an optional `title`. `name` is deprecated and keeps
+  working as the title. The Agent disables an export with an invalid or
+  duplicate `id` or an invalid `title` and logs why, and ignores a path that
+  does not start with a single `/` or that contains a query, a fragment, or
+  whitespace.
 
 - Support post-quantum ML-DSA device keys (FIPS 204). Set
   `ssl-key-algorithm` to `ml-dsa-44`, `ml-dsa-65`, or `ml-dsa-87` to have the
@@ -86,6 +99,11 @@
   an empty context.
 
 ### SDK
+
+- Add `exports` to the status of an app in `dev.nexigon.rugix-apps.status`.
+- Add `id` and `title` to the HTTP exports of `dev.nexigon.system.info` and a
+  fallback for exports with later protocols. `name` is deprecated in favor of
+  `title`.
 
 - Add `unknown` and a fallback for later statuses to the health statuses of
   `dev.nexigon.system.health`, and add `unknown` to the combined status of

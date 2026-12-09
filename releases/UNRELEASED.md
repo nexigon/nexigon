@@ -98,10 +98,30 @@ Anyone with read access to a device can retrieve the Wi-Fi credentials
 stored in its properties. See
 [Manage Device Networking](https://docs.nexigon.dev/next/preview/network).
 
+## App Web Interfaces
+
+Apps can declare their web interfaces as exports in their Rugix manifest. Set
+`allow-exports = true` under `[integrations.rugix.apps]` to show them on a
+device's **Applications** page and open them through Nexigon Hub. The agent
+then permits forwarding to the ports of the active apps' exports. Before it
+forwards a new connection to a port that only an app export permits, it
+confirms with Rugix Ctrl that an app still exports the port, unless it did so
+in the last 10 seconds. App
+exports require Rugix Ctrl 1.6 or later. See
+[App Web Interfaces](https://docs.nexigon.dev/agent/next/integrations/rugix-apps#app-web-interfaces).
+
+Exports in the agent configuration describe a service like app exports, with
+`id` and an optional `title`. `name` is deprecated but keeps working. The
+title defaults to `name`, if set, and to `id` otherwise.
+The agent disables an export with an invalid identifier or title and logs
+why.
+
 ## CLI and SDK
 
 This release adds no Nexigon CLI commands or options. SDK and API clients
 that process combined device status should handle the new `unknown` status.
+Clients that read the exports in `dev.nexigon.system.info` should prefer
+`title` over the deprecated `name` and skip exports with unknown protocols.
 Nexigon Hub displays `warning` and `error` as **Degraded** and **Unhealthy**.
 The `dev.nexigon.system.health` property can also include `since` and
 `issues` to show when the state began and which checks need attention.

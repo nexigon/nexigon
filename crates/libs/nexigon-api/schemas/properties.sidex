@@ -505,16 +505,42 @@ variant DeviceHealthStatus {
 variant ExportInfo {
     /// HTTP export information.
     Http: HttpExportInfo,
+    /// Export with a protocol that a later version defines.
+    #[json(fallback)]
+    Other: ExportInfoOther,
 }
 
 /// HTTP export information.
 record HttpExportInfo {
-    /// Name of the export.
+    /// Stable identifier of the export, unique among the exports of the agent
+    /// configuration.
+    ///
+    /// Absent for exports configured only with the deprecated `name`, and for
+    /// exports reported by agents before 0.8.
+    id?: string,
+    /// Name shown to users.
+    ///
+    /// Absent for exports reported by agents before 0.8, which only report
+    /// `name`.
+    title?: string,
+    /// Name of the export, shown to users.
+    ///
+    /// Agents 0.8 and later report the title.
+    #[deprecated(
+        note = "Use `title`, falling back to `name` for older agents.",
+        remove_in = "2029.2"
+    )]
     name: string,
     /// Port the service listens on.
     port: u16,
-    /// URL path prefix.
+    /// Path that clients open.
     path?: string,
+}
+
+/// Export with a protocol that a later version defines.
+record ExportInfoOther {
+    /// Protocol of the export.
+    protocol: string,
 }
 
 /// Rugix-specific system information.

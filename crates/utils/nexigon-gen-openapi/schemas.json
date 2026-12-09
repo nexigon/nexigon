@@ -2161,6 +2161,9 @@
         "maximum": 65535,
         "minimum": 0
       },
+      "path": {
+        "type": "string"
+      },
       "redirect": {
         "type": "string"
       }
@@ -3039,6 +3042,9 @@
             "type": "integer",
             "maximum": 65535,
             "minimum": 0
+          },
+          "path": {
+            "type": "string"
           }
         },
         "required": [
@@ -3065,6 +3071,9 @@
         "type": "integer",
         "maximum": 65535,
         "minimum": 0
+      },
+      "path": {
+        "type": "string"
       }
     },
     "required": [
@@ -9330,37 +9339,69 @@
   },
   "nexigon_api.properties.ExportInfo": {
     "description": "Service export information.",
-    "oneOf": [
+    "anyOf": [
       {
-        "type": "object",
-        "properties": {
-          "protocol": {
-            "const": "http"
-          },
-          "name": {
-            "type": "string"
-          },
-          "port": {
-            "type": "integer",
-            "maximum": 65535,
-            "minimum": 0
-          },
-          "path": {
-            "type": "string"
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "protocol": {
+                "const": "http"
+              },
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "port": {
+                "type": "integer",
+                "maximum": 65535,
+                "minimum": 0
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "protocol",
+              "name",
+              "port"
+            ]
           }
-        },
-        "required": [
-          "protocol",
-          "name",
-          "port"
         ]
+      },
+      {
+        "$ref": "#/components/schemas/nexigon_api.properties.ExportInfoOther"
       }
     ]
+  },
+  "nexigon_api.properties.ExportInfoOther": {
+    "type": "object",
+    "description": "Export with a protocol that a later version defines.",
+    "properties": {
+      "protocol": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "protocol"
+    ],
+    "unevaluatedProperties": false
   },
   "nexigon_api.properties.HttpExportInfo": {
     "type": "object",
     "description": "HTTP export information.",
     "properties": {
+      "id": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      },
       "name": {
         "type": "string"
       },
@@ -12721,6 +12762,64 @@
       }
     ]
   },
+  "nexigon_api.rugix_apps.RugixAppExport": {
+    "description": "Service that an app offers for access from outside the device.",
+    "anyOf": [
+      {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "protocol": {
+                "const": "http"
+              },
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "port": {
+                "type": "integer",
+                "maximum": 65535,
+                "minimum": 0
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "protocol",
+              "id",
+              "title",
+              "port",
+              "path"
+            ]
+          }
+        ]
+      },
+      {
+        "$ref": "#/components/schemas/nexigon_api.rugix_apps.RugixAppExportOther"
+      }
+    ]
+  },
+  "nexigon_api.rugix_apps.RugixAppExportOther": {
+    "type": "object",
+    "description": "Export with a protocol that a later version defines.",
+    "properties": {
+      "protocol": {
+        "type": "string"
+      },
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "protocol",
+      "id"
+    ],
+    "unevaluatedProperties": false
+  },
   "nexigon_api.rugix_apps.RugixAppFailureCode": {
     "description": "Reason of a failed attempt to update an app.",
     "anyOf": [
@@ -12748,6 +12847,33 @@
       }
     },
     "required": [],
+    "unevaluatedProperties": false
+  },
+  "nexigon_api.rugix_apps.RugixAppHttpExport": {
+    "type": "object",
+    "description": "Export of an HTTP service.",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      },
+      "port": {
+        "type": "integer",
+        "maximum": 65535,
+        "minimum": 0
+      },
+      "path": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "title",
+      "port",
+      "path"
+    ],
     "unevaluatedProperties": false
   },
   "nexigon_api.rugix_apps.RugixAppLogRecord": {
@@ -12898,6 +13024,12 @@
       },
       "workload": {
         "$ref": "#/components/schemas/nexigon_api.rugix_apps.RugixAppWorkloadStatus"
+      },
+      "exports": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/nexigon_api.rugix_apps.RugixAppExport"
+        }
       }
     },
     "required": [

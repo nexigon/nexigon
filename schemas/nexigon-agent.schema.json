@@ -177,6 +177,12 @@
             "protocol": {
               "const": "http"
             },
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
             "name": {
               "type": "string"
             },
@@ -191,7 +197,6 @@
           },
           "required": [
             "protocol",
-            "name",
             "port"
           ]
         }
@@ -512,6 +517,9 @@
         },
         "gc": {
           "$ref": "#/$defs/nexigon_agent.config.RugixAppsGcConfig"
+        },
+        "allow-exports": {
+          "type": "boolean"
         }
       },
       "required": [],
