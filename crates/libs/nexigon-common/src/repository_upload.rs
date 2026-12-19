@@ -23,8 +23,8 @@ use nexigon_api::types::repositories::FinalizeAssetUploadAction;
 use nexigon_api::types::repositories::GetAssetDetailsAction;
 use nexigon_api::types::repositories::IssueAssetUploadUrlAction;
 use nexigon_api::types::repositories::RepositoryAssetStatus;
-use nexigon_client::Execute;
 use nexigon_ids::ids::RepositoryId;
+use nexigon_rpc::Execute;
 use reqwest::header::CONTENT_LENGTH;
 use si_crypto_hashes::HashAlgorithm;
 use si_crypto_hashes::HashDigest;
@@ -264,7 +264,7 @@ impl UploadStream {
     }
 }
 
-pub(super) async fn upload_repository_asset(
+pub(crate) async fn upload_repository_asset(
     executor: &mut impl Execute,
     repository_id: RepositoryId,
     path: &Path,
@@ -531,11 +531,11 @@ mod tests {
     use nexigon_api::types::repositories::IssueAssetUploadUrlAction;
     use nexigon_api::types::repositories::IssueAssetUploadUrlOutput;
     use nexigon_api::types::repositories::RepositoryAssetStatus;
-    use nexigon_client::Execute;
     use nexigon_ids::Generate as _;
     use nexigon_ids::ids::RepositoryAssetId;
     use nexigon_ids::ids::RepositoryId;
-    use nexigon_rpc::ExecuteError;
+    use nexigon_rpc::Execute;
+    use nexigon_rpc::ExecutionResult;
     use tempfile::NamedTempFile;
     use tokio::io::AsyncReadExt as _;
     use tokio::io::AsyncWriteExt as _;
@@ -980,10 +980,7 @@ mod tests {
     }
 
     impl Execute for MockExecutor {
-        async fn execute<A: Action>(
-            &mut self,
-            action: A,
-        ) -> Result<Result<A::Output, ActionError>, ExecuteError> {
+        async fn execute<A: Action>(&mut self, action: A) -> ExecutionResult<A::Output> {
             let action = &action as &dyn Any;
             if let Some(create) = action.downcast_ref::<CreateAssetAction>() {
                 self.create_calls += 1;

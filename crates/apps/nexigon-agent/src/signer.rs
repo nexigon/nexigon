@@ -90,7 +90,9 @@ impl SignerScript {
         })
         .await
         .map_err(|_| {
-            kill_command_process_group(process_group);
+            if let Err(error) = kill_command_process_group(process_group) {
+                tracing::warn!(%error, "failed to terminate signing process group");
+            }
             SignerScriptError::Timeout {
                 path: path(),
                 operation,

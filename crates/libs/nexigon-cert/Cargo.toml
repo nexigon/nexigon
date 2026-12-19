@@ -1,6 +1,7 @@
 [package]
 name = "nexigon-cert"
 edition = "2024"
+description = "Device certificates, signing keys and fingerprints for Nexigon"
 authors.workspace = true
 version.workspace = true
 license.workspace = true

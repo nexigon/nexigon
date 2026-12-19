@@ -120,13 +120,17 @@ pub(crate) fn window_gate(window: &OtaUpdateWindow, time_zone: TimeZone) -> Wind
 }
 
 /// Earliest time of the next attempt after the given number of failures.
+/// An out-of-range deadline leaves the failure report intact with no retry scheduled.
 pub(crate) fn next_retry(
     retry: &OtaUpdateRetryPolicy,
     failures: u32,
     now: Timestamp,
 ) -> Option<Timestamp> {
-    let delay = policy::retry_delay(retry, failures)?;
-    now.checked_add(delay).ok()
+    match policy::RetrySchedule::Failed.decide(retry, failures, now) {
+        policy::RetryDecision::WaitUntil(at) => Some(at),
+        policy::RetryDecision::Ready { .. } => Some(now),
+        policy::RetryDecision::Exhausted => None,
+    }
 }
 
 /// Whether the kernel considers the system clock synchronized.

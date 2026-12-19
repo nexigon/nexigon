@@ -1,17 +1,19 @@
-use sidex::types::Map;
+//! Generate the OpenAPI document from the Hub action list and Sidex schemas.
 
-use sidex_types_openapi as openapi;
+use std::io::Write;
 
 use nexigon_api::with_actions;
+use sidex::types::Map;
+use sidex_types_openapi as openapi;
 
-fn main() {
-    let mut schemas = sidex::formats::json::from_str(include_str!("../schemas.json")).unwrap();
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut schemas = sidex::formats::json::from_str(include_str!("../schemas.json"))?;
 
     let mut paths = Map::new();
     macro_rules! add_action {
         ($(($name:literal, $variant:ident, $input:path, $output:path),)*) => {
             $(
-                add_action(&mut paths, $name, stringify!($input), stringify!($output), &mut schemas);
+                add_action(&mut paths, $name, stringify!($input), stringify!($output), &mut schemas)?;
             )*
         };
     }
@@ -51,99 +53,128 @@ fn main() {
         })
         .collect(),
     ));
-    serde_json::to_writer_pretty(std::io::stdout(), &openapi).unwrap();
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer_pretty(&mut stdout, &openapi)?;
+    stdout.flush()?;
+    Ok(())
 }
 
-pub fn add_action(
+/// Use the input type's documentation as the description of its action.
+fn add_action(
     paths: &mut Map<String, openapi::PathItem>,
     name: &str,
     input: &str,
     output: &str,
     schemas: &mut Map<String, openapi::schema::SchemaObject>,
-) {
-    let input_parts = input.split("::").map(|p| p.trim()).collect::<Vec<_>>();
-    let output_parts = output.split("::").map(|p| p.trim()).collect::<Vec<_>>();
-    let input_type = input_parts.join(".");
-    let output_type = output_parts.join(".");
-    let input_type_name = format!("nexigon_api.{input_type}");
-    let input_schema = schemas.get_mut(&input_type_name).unwrap();
+) -> Result<(), String> {
+    let (tag, summary) = name
+        .rsplit_once('_')
+        .ok_or_else(|| format!("missing tag in action {name}"))?;
+    let input = schema_name(input);
+    let output = schema_name(output);
+    let input_schema = schemas
+        .get_mut(&input)
+        .ok_or_else(|| format!("missing input schema {input} for action {name}"))?;
     let docs = input_schema.metadata.description.take().unwrap_or_default();
-    let input_ref = format!("#/components/schemas/nexigon_api.{input_type}");
-    let output_ref = format!("#/components/schemas/nexigon_api.{output_type}");
+    if !schemas.contains_key(&output) {
+        return Err(format!("missing output schema {output} for action {name}"));
+    }
+
+    let body = openapi::RequestBody::new(json_content(&input));
+    let operation = openapi::Operation::new()
+        .with_operation_id(Some(name.to_owned()))
+        .with_summary(Some(summary.to_owned()))
+        .with_description(Some(openapi::Markdown::new(docs)))
+        .with_request_body(Some(openapi::MaybeRef::Value(body)))
+        .with_responses(Some(action_responses(&output)))
+        .with_tags(Some(vec![tag.to_owned()]));
     let path = format!("/api/v1/actions/invoke/{name}");
-    paths.insert(
-        path,
-        openapi::PathItem::new().with_post(Some(
-            openapi::Operation::new()
-                .with_operation_id(Some(name.to_owned()))
-                .with_summary(Some(name.rsplit_once("_").unwrap().1.to_owned()))
-                .with_description(Some(openapi::Markdown::new(docs)))
-                .with_request_body(Some(openapi::MaybeRef::Value(openapi::RequestBody::new({
-                    let mut body = Map::new();
-                    body.insert(
-                        "application/json".to_string(),
-                        openapi::MediaType::new().with_schema(Some(schema_ref(input_ref))),
-                    );
-                    body
-                }))))
-                .with_responses(Some(openapi::Responses::new({
-                    let mut responses = Map::new();
-                    responses.insert(
-                        "200".to_string(),
-                        openapi::MaybeRef::Value(
-                            openapi::Response::new(openapi::Markdown::new("".to_owned()))
-                                .with_content({
-                                    let mut contents = Map::new();
-                                    contents.insert(
-                                        "application/json".to_string(),
-                                        openapi::MediaType::new()
-                                            .with_schema(Some(schema_ref(output_ref))),
-                                    );
-                                    Some(contents)
-                                }),
-                        ),
-                    );
-                    responses.insert("400".to_owned(), action_error_ref("InvalidAction"));
-                    responses.insert("403".to_owned(), action_error_ref("ForbiddenAction"));
-                    responses.insert("429".to_owned(), action_error_ref("ActionRateLimited"));
-                    responses.insert("500".to_owned(), action_error_ref("InternalAction"));
-                    responses.insert("503".to_owned(), action_error_ref("ActionUnavailable"));
-                    responses
-                })))
-                .with_tags(Some(vec![name.rsplit_once("_").unwrap().0.to_owned()])),
-        )),
-    );
+    paths.insert(path, openapi::PathItem::new().with_post(Some(operation)));
+    Ok(())
 }
 
-/// Build reusable action error responses for the OpenAPI components section.
+/// Convert the Rust path emitted by the action macro into a Sidex schema name.
+fn schema_name(path: &str) -> String {
+    let path = path
+        .split("::")
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join(".");
+    format!("nexigon_api.{path}")
+}
+
+fn json_content(schema: &str) -> Map<String, openapi::MediaType> {
+    let mut content = Map::new();
+    let reference = schema_ref(format!("#/components/schemas/{schema}"));
+    content.insert(
+        "application/json".to_owned(),
+        openapi::MediaType::new().with_schema(Some(reference)),
+    );
+    content
+}
+
+/// Document the same HTTP error responses for each action.
+fn action_responses(output: &str) -> openapi::Responses {
+    let mut responses = Map::new();
+    let success = openapi::Response::new(openapi::Markdown::new(String::new()))
+        .with_content(Some(json_content(output)));
+    responses.insert("200".to_owned(), openapi::MaybeRef::Value(success));
+    for error in ACTION_ERRORS {
+        responses.insert(error.status.to_owned(), action_error_ref(error.name));
+    }
+    openapi::Responses::new(responses)
+}
+
+struct ActionErrorResponse {
+    status: &'static str,
+    name: &'static str,
+    description: &'static str,
+    retry_after: bool,
+}
+
+const ACTION_ERRORS: &[ActionErrorResponse] = &[
+    ActionErrorResponse {
+        status: "400",
+        name: "InvalidAction",
+        description: "The action input is invalid.",
+        retry_after: false,
+    },
+    ActionErrorResponse {
+        status: "403",
+        name: "ForbiddenAction",
+        description: "The actor is not allowed to invoke the action.",
+        retry_after: false,
+    },
+    ActionErrorResponse {
+        status: "429",
+        name: "ActionRateLimited",
+        description: "The actor or rate-limit capacity is exhausted.",
+        retry_after: true,
+    },
+    ActionErrorResponse {
+        status: "500",
+        name: "InternalAction",
+        description: "The action failed internally.",
+        retry_after: false,
+    },
+    ActionErrorResponse {
+        status: "503",
+        name: "ActionUnavailable",
+        description: "Global or dependency capacity is exhausted.",
+        retry_after: true,
+    },
+];
+
 fn action_error_components() -> Map<String, openapi::MaybeRef<openapi::Response>> {
-    [
-        ("InvalidAction", "The action input is invalid.", false),
-        (
-            "ForbiddenAction",
-            "The actor is not allowed to invoke the action.",
-            false,
-        ),
-        (
-            "ActionRateLimited",
-            "The actor or rate-limit capacity is exhausted.",
-            true,
-        ),
-        ("InternalAction", "The action failed internally.", false),
-        (
-            "ActionUnavailable",
-            "Global or dependency capacity is exhausted.",
-            true,
-        ),
-    ]
-    .into_iter()
-    .map(|(name, description, retry_after)| {
-        (
-            name.to_owned(),
-            action_error_response(description, retry_after),
-        )
-    })
-    .collect()
+    ACTION_ERRORS
+        .iter()
+        .map(|error| {
+            (
+                error.name.to_owned(),
+                action_error_response(error.description, error.retry_after),
+            )
+        })
+        .collect()
 }
 
 /// Reference a reusable action error response by component name.
@@ -158,15 +189,8 @@ fn action_error_response(
     description: &str,
     retry_after: bool,
 ) -> openapi::MaybeRef<openapi::Response> {
-    let mut contents = Map::new();
-    contents.insert(
-        "application/json".to_owned(),
-        openapi::MediaType::new().with_schema(Some(schema_ref(
-            "#/components/schemas/nexigon_api.errors.ActionError",
-        ))),
-    );
     let response = openapi::Response::new(openapi::Markdown::new(description.to_owned()))
-        .with_content(Some(contents));
+        .with_content(Some(json_content("nexigon_api.errors.ActionError")));
     let response = if retry_after {
         let schema = openapi::schema::SchemaObject::new().with_allowed_types(Some(
             openapi::schema::MaybeArray::Single(openapi::schema::Type::Integer),

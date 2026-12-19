@@ -1,6 +1,9 @@
 //! Simple RPC protocol for executing actions over arbitrary transports.
 //!
-//! The wire format is intentionally small and unchanged:
+//! Use [`Execute`] to write transport-independent clients and [`execute`] to
+//! exchange a single action over an existing byte stream.
+//!
+//! The wire format uses big-endian lengths.
 //!
 //! - request: `u16 name length`, UTF-8 name, `u32 input length`, JSON input;
 //! - response: `u32 output length`, JSON [`ActionResult`].
@@ -283,13 +286,48 @@ fn default_admission() -> &'static RpcAdmission {
     DEFAULT.get_or_init(RpcAdmission::default)
 }
 
+/// Execute typed actions through a direct connection or the agent's local socket.
+///
+/// Each call borrows the executor until the exchange completes. A remote
+/// rejection and a transport failure have different recovery paths. See
+/// [`ExecutionResult`].
+///
+/// Dropping a pending call, for example when a timeout expires, can leave
+/// a partial frame or an unread response on the channel. Discard that
+/// executor. Opening a new channel cannot tell you whether the Hub ran the
+/// interrupted action. Check its effect before retrying a non-idempotent action.
+///
+/// For example, this function works with both clients.
+///
+/// ```
+/// use nexigon_api::types::actor::{GetActorAction, GetActorOutput};
+/// use nexigon_rpc::{Execute, ExecutionResult};
+///
+/// async fn identity(executor: &mut impl Execute) -> ExecutionResult<GetActorOutput> {
+///     executor.execute(GetActorAction::new()).await
+/// }
+/// ```
+pub trait Execute {
+    /// Send one action. See [`ExecutionResult`] for how to handle failures.
+    fn execute<A: Action>(&mut self, action: A)
+    -> impl Future<Output = ExecutionResult<A::Output>>;
+}
+
+/// Outcome of an action exchange.
+///
+/// The outer error means the exchange failed locally or on the transport.
+/// The inner error is the responding endpoint's [`ActionError`]. A rejection
+/// leaves the channel usable. After an interrupted exchange, open another
+/// channel because the previous one may contain a partial frame.
+pub type ExecutionResult<T> = Result<Result<T, ActionError>, ExecuteError>;
+
 /// Execute an action over the given transport.
 #[tracing::instrument(level = Level::DEBUG, skip_all, fields(action.name = A::NAME))]
 pub async fn execute<A: Action, R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     action: &A,
     rx: R,
     tx: W,
-) -> Result<Result<A::Output, ActionError>, ExecuteError> {
+) -> ExecutionResult<A::Output> {
     execute_with_admission(action, rx, tx, default_admission(), DEFAULT_ACTOR_KEY).await
 }
 
@@ -301,7 +339,7 @@ pub async fn execute_with_admission<A: Action, R: AsyncRead + Unpin, W: AsyncWri
     mut tx: W,
     admission: &RpcAdmission,
     actor_key: &str,
-) -> Result<Result<A::Output, ActionError>, ExecuteError> {
+) -> ExecutionResult<A::Output> {
     debug!("executing action");
     validate_action_name(A::NAME).map_err(ExecuteError::ActionNameTooLarge)?;
     let name_size = u16::try_from(A::NAME.len())

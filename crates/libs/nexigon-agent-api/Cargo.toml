@@ -1,6 +1,7 @@
 [package]
 name = "nexigon-agent-api"
 edition = "2024"
+description = "Local Unix socket protocol and client for Nexigon Agent"
 authors.workspace = true
 version.workspace = true
 license.workspace = true
@@ -9,7 +10,6 @@ homepage.workspace = true
 
 [dependencies]
 nexigon-api.workspace = true
-nexigon-client.workspace = true
 nexigon-rpc.workspace = true
 serde.workspace = true
 serde_json.workspace = true

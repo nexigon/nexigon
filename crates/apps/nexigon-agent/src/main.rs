@@ -34,15 +34,14 @@ use nexigon_api::types::devices::GetDevicePropertyAction;
 use nexigon_api::types::devices::IssueDeviceTokenAction;
 use nexigon_api::types::devices::PublishDeviceEventsAction;
 use nexigon_api::types::devices::SetDevicePropertyAction;
-use nexigon_api::types::errors::ActionError;
 use nexigon_client::ClientExecutor;
 use nexigon_client::Execute;
+use nexigon_client::ExecutionResult;
 use nexigon_client::connect_executor;
 use nexigon_common::RepositoriesCmd;
 use nexigon_common::execute_repositories_cmd;
 use nexigon_ids::Generate;
 use nexigon_ids::ids::DeviceEventId;
-use nexigon_rpc::ExecuteError;
 #[cfg(unix)]
 use tracing::debug;
 use tracing::info;
@@ -83,6 +82,7 @@ async fn main() -> anyhow::Result<()> {
             let mut session = OneShot::open(&config_path).await?;
             run_events_cmd(&mut session.executor, &session.actor, cmd).await?;
         }
+        #[cfg(feature = "firewall")]
         Cmd::Firewall(FirewallCmd::Restore) => {
             let (config, config_dir) = nexigon_agent::load_config(&config_path).await?;
             nexigon_agent::firewall::restore(&config, &config_dir).await?;
@@ -200,10 +200,7 @@ enum OneShotExecutor {
 }
 
 impl Execute for OneShotExecutor {
-    async fn execute<A: Action>(
-        &mut self,
-        action: A,
-    ) -> Result<Result<A::Output, ActionError>, ExecuteError> {
+    async fn execute<A: Action>(&mut self, action: A) -> ExecutionResult<A::Output> {
         match self {
             #[cfg(unix)]
             OneShotExecutor::Local(executor) => executor.execute(action).await,
@@ -372,6 +369,7 @@ enum Cmd {
     /// Events subcommand.
     #[clap(subcommand)]
     Events(EventsCmd),
+    #[cfg(feature = "firewall")]
     /// Firewall subcommand.
     #[clap(subcommand)]
     Firewall(FirewallCmd),
@@ -381,6 +379,7 @@ enum Cmd {
 }
 
 /// Firewall subcommand.
+#[cfg(feature = "firewall")]
 #[derive(Debug, Parser)]
 enum FirewallCmd {
     /// Apply the firewall rules that the agent applied last, or the initial

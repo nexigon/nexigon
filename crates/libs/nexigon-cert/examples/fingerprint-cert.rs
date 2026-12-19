@@ -1,3 +1,5 @@
+//! Print the SHA-1 and SHA-256 fingerprints of a PEM certificate.
+
 use nexigon_cert::Certificate;
 
 pub fn main() {

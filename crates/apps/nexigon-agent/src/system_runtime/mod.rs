@@ -35,6 +35,7 @@ use nexigon_api::types::devices::PublishDeviceEventsAction;
 use nexigon_api::types::devices::SetDevicePropertyAction;
 use nexigon_api::types::errors::ActionError;
 use nexigon_api::types::errors::ActionErrorKind;
+use nexigon_api::types::properties::DeviceCommandDescriptor;
 use nexigon_api::types::properties::DeviceHealth;
 use nexigon_api::types::properties::DeviceHealthIssue;
 use nexigon_api::types::system_runtime::SystemRuntimeHealthChange;
@@ -54,6 +55,7 @@ use tracing::info;
 use tracing::warn;
 
 use crate::config::Config;
+use crate::handlers::CommandRegistry;
 use crate::hub_link::HubExecutor;
 use crate::hub_link::HubLink;
 use crate::reconcile::hub::check_format;
@@ -66,6 +68,19 @@ use report::ReportKey;
 
 /// Device command that requests publishing the report.
 pub(crate) const REFRESH_COMMAND: &str = "nexigon.system-runtime.refresh";
+
+/// Share the report loop's wakeup with the refresh command.
+pub(crate) fn register(registry: &mut CommandRegistry, refresh_requested: Arc<Notify>) {
+    registry.register_notification(
+        DeviceCommandDescriptor::new(REFRESH_COMMAND)
+            .with_description(Some(
+                "Evaluate the components and health of the device and report them.".into(),
+            ))
+            .with_category(Some("System Runtime".into())),
+        refresh_requested,
+    );
+}
+
 const REPORT_PROPERTY: &str = "dev.nexigon.system-runtime.report";
 const HEALTH_PROPERTY: &str = "dev.nexigon.system.health";
 /// Category of the events about changes of the health.

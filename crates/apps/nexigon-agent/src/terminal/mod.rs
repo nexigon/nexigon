@@ -1,3 +1,5 @@
+//! Relay a Hub terminal session to a Linux pseudoterminal under an allowed account.
+
 use std::fs::File;
 use std::io::Read;
 use std::io::Write;
@@ -27,6 +29,22 @@ const CHILD_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const CHILD_TERMINATION_GRACE: Duration = Duration::from_secs(5);
 const PTY_DRAIN_GRACE: Duration = Duration::from_secs(2);
 
+/// Terminal policy shared by all sessions of an enabled terminal service.
+pub(crate) struct TerminalSettings {
+    config: crate::config::TerminalConfig,
+    default_user: String,
+}
+
+impl TerminalSettings {
+    pub(crate) fn from_config(config: &Config) -> Option<Self> {
+        let (terminal, default_user) = crate::config::enabled_terminal(config)?;
+        Some(Self {
+            config: terminal.clone(),
+            default_user: default_user.to_owned(),
+        })
+    }
+}
+
 /// Handle a terminal session over a multiplex channel.
 ///
 /// The channel uses a length-prefixed binary framing protocol:
@@ -36,9 +54,11 @@ pub async fn handle_terminal_session(
     config: &Arc<Config>,
     requested_user: Option<&str>,
 ) -> anyhow::Result<()> {
+    let settings = TerminalSettings::from_config(config)
+        .context("terminal is not enabled or terminal.user is invalid")?;
     handle_terminal_session_with_cancellation(
         channel,
-        config,
+        &settings,
         requested_user,
         CancellationToken::new(),
     )
@@ -48,22 +68,15 @@ pub async fn handle_terminal_session(
 /// Handle a terminal session that is cancelled with its owning connection.
 pub(crate) async fn handle_terminal_session_with_cancellation(
     channel: nexigon_multiplex::Channel,
-    config: &Arc<Config>,
+    settings: &TerminalSettings,
     requested_user: Option<&str>,
     cancellation: CancellationToken,
 ) -> anyhow::Result<()> {
     if cancellation.is_cancelled() {
         return Ok(());
     }
-    if !crate::config::terminal_enabled(config) {
-        bail!("terminal is not enabled or terminal.user is invalid");
-    }
-    let terminal_config = config
-        .terminal
-        .as_ref()
-        .context("terminal configuration is missing")?;
-    let default_user = crate::config::terminal_user(config).context("terminal.user is invalid")?;
-
+    let terminal_config = &settings.config;
+    let default_user = settings.default_user.as_str();
     let username = requested_user.unwrap_or(default_user);
 
     let allowed_users = terminal_config.allowed_users.as_ref();
@@ -608,7 +621,7 @@ mod tests {
         let session = tokio::spawn(async move {
             handle_terminal_session_with_cancellation(
                 agent_channel,
-                &config,
+                &TerminalSettings::from_config(&config).expect("enabled terminal"),
                 None,
                 session_cancellation,
             )

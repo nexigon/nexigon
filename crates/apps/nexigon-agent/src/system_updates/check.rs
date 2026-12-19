@@ -66,6 +66,8 @@ use crate::reconcile::hub::metadata;
 use crate::reconcile::hub::rugix_bundle_hash;
 use crate::reconcile::hub::truncate_event_text;
 use crate::reconcile::next_retry;
+use crate::reconcile::policy::RetryDecision;
+use crate::reconcile::policy::RetrySchedule;
 use crate::reconcile::policy::SpreadState;
 use crate::reconcile::policy::merge_patch;
 use crate::reconcile::policy::retry_policy_with_defaults;
@@ -101,6 +103,12 @@ pub(crate) struct CheckOutcome {
     /// No further check may run before the reboot, as it would mistake the
     /// still running version for a rollback.
     pub rebooting: bool,
+}
+
+enum PreviousAttemptOutcome {
+    None,
+    Completed,
+    Failed(OtaUpdateFailureCode, String),
 }
 
 /// Executes checks against Nexigon Hub for one device.
@@ -260,70 +268,10 @@ impl Checker {
             .await?;
         status.current_version_id = running_id.clone();
 
-        let mut completed = false;
-        let mut failure = None;
-        if let Some(state) = previous
-            .state
-            .as_ref()
-            .filter(|state| attempt_in_progress(state))
-        {
-            if self
-                .runs_installed_version(&previous, running_id.as_ref(), &identity)
-                .await?
-            {
-                if !self.outcome_reported {
-                    info!(version = %identity.version, "update completed");
-                    self.event(
-                        DeviceEventSeverity::Info,
-                        "update completed",
-                        &identity,
-                        None,
-                    )
-                    .await;
-                    self.outcome_reported = true;
-                }
-                completed = true;
-            } else if matches!(state, OtaUpdateState::Installing) {
-                failure = Some((
-                    OtaUpdateFailureCode::Interrupted,
-                    "the installation was interrupted".to_owned(),
-                ));
-                // The update system may have finished the installation after
-                // the agent stopped. Until the running system is active again,
-                // the status keeps the installation, so that the next check
-                // tries again.
-                self.deactivate().await?;
-            } else {
-                // A deliberate rollback keeps the reason that the integration
-                // reported, such as a failed health check.
-                let reason = previous
-                    .last_error
-                    .as_ref()
-                    .filter(|_| matches!(state, OtaUpdateState::Rollback));
-                failure = Some((
-                    OtaUpdateFailureCode::RolledBack,
-                    match reason {
-                        Some(reason) => format!("the update was rolled back: {reason}"),
-                        None => format!(
-                            "the update was rolled back: the device runs {} instead of the installed version",
-                            identity.version
-                        ),
-                    },
-                ));
-            }
-        }
-        if let Some((code, error)) = &failure {
-            if !self.outcome_reported {
-                warn!(%error, "update failed");
-                self.event(
-                    DeviceEventSeverity::Error,
-                    "update failed",
-                    &identity,
-                    Some(error),
-                )
-                .await;
-                self.outcome_reported = true;
-            }
+        let outcome = self
+            .reconcile_previous_attempt(&previous, running_id.as_ref(), &identity)
+            .await?;
+        if let PreviousAttemptOutcome::Failed(code, error) = &outcome {
             status.failure_code = Some(code.clone());
             status.last_error = Some(error.clone().into());
         }
@@ -374,32 +322,26 @@ impl Checker {
         // configuration.
         let same_attempt = previous.next_version_id.as_ref() == Some(&next)
             && same_config(previous.config.as_ref(), status.config.as_ref());
-        let mut failures = if same_attempt && !completed {
-            previous.failure_count.unwrap_or(0)
+        let (schedule, failures) = if !same_attempt {
+            (RetrySchedule::Fresh, 0)
         } else {
-            0
-        };
-        if failure.is_some() && same_attempt {
-            failures += 1;
-        } else if same_attempt && !completed {
-            // The error of the last failed attempt stays until the attempt succeeds.
-            status.failure_code = previous.failure_code.clone();
-            status.last_error = previous.last_error.clone();
-        }
-        let limit_reached = retry
-            .max_attempts
-            .is_some_and(|max_attempts| failures >= max_attempts);
-        let retry_at = if failure.is_some() && same_attempt {
-            next_retry(&retry, failures, now)
-        } else if same_attempt && keeps_retry_schedule(previous.state.as_ref()) {
-            // Without a scheduled attempt, only a reached limit stops attempts.
-            match previous.next_attempt_at {
-                Some(at) => Some(at.into()),
-                None if limit_reached => None,
-                None => Some(now),
+            let failures = previous.failure_count.unwrap_or(0);
+            match outcome {
+                PreviousAttemptOutcome::Completed => (RetrySchedule::Fresh, 0),
+                PreviousAttemptOutcome::Failed(..) => {
+                    (RetrySchedule::Failed, failures.saturating_add(1))
+                }
+                PreviousAttemptOutcome::None => {
+                    status.failure_code = previous.failure_code.clone();
+                    status.last_error = previous.last_error.clone();
+                    let schedule = if keeps_retry_schedule(previous.state.as_ref()) {
+                        RetrySchedule::Resume(previous.next_attempt_at.map(Into::into))
+                    } else {
+                        RetrySchedule::Fresh
+                    };
+                    (schedule, failures)
+                }
             }
-        } else {
-            Some(now)
         };
         status.failure_count = Some(failures);
 
@@ -428,13 +370,13 @@ impl Checker {
             }
         }
 
-        match retry_at {
-            None => {
+        let failures = match schedule.decide(&retry, failures, now) {
+            RetryDecision::Exhausted => {
                 return self
                     .finish(status.with_state(Some(OtaUpdateState::Failed)))
                     .await;
             }
-            Some(retry_at) if now < retry_at => {
+            RetryDecision::WaitUntil(retry_at) => {
                 return self
                     .finish(
                         status
@@ -443,13 +385,9 @@ impl Checker {
                     )
                     .await;
             }
-            Some(_) if limit_reached => {
-                // The cooldown has ended, so a new round of attempts begins.
-                failures = 0;
-                status.failure_count = Some(0);
-            }
-            Some(_) => {}
-        }
+            RetryDecision::Ready { failures } => failures,
+        };
+        status.failure_count = Some(failures);
 
         // A missing asset blocks only an attempt that is due, so that the
         // failure count and the retry schedule persist while it is missing.
@@ -640,7 +578,7 @@ impl Checker {
             Some(&error),
         )
         .await;
-        let failures = failures + 1;
+        let failures = failures.saturating_add(1);
         self.finish(
             status
                 .with_state(Some(OtaUpdateState::Failed))
@@ -687,6 +625,75 @@ impl Checker {
             None => None,
         };
         Ok(next_version(running.as_ref(), &chain))
+    }
+
+    /// Reconcile the last installation with the version running after reboot.
+    async fn reconcile_previous_attempt(
+        &mut self,
+        previous: &OtaUpdateStatus,
+        running_id: Option<&PackageVersionId>,
+        identity: &SystemIdentity,
+    ) -> anyhow::Result<PreviousAttemptOutcome> {
+        let Some(state) = previous
+            .state
+            .as_ref()
+            .filter(|state| attempt_in_progress(state))
+        else {
+            return Ok(PreviousAttemptOutcome::None);
+        };
+        if self
+            .runs_installed_version(previous, running_id, identity)
+            .await?
+        {
+            if !self.outcome_reported {
+                info!(version = %identity.version, "update completed");
+                self.event(
+                    DeviceEventSeverity::Info,
+                    "update completed",
+                    identity,
+                    None,
+                )
+                .await;
+                self.outcome_reported = true;
+            }
+            return Ok(PreviousAttemptOutcome::Completed);
+        }
+
+        let (code, error) = if matches!(state, OtaUpdateState::Installing) {
+            // The updater may have finished after the agent stopped. Keep the
+            // installation in the status until the running system is active again.
+            self.deactivate().await?;
+            (
+                OtaUpdateFailureCode::Interrupted,
+                "the installation was interrupted".to_owned(),
+            )
+        } else {
+            // Preserve a deliberate rollback's reason, such as a failed health check.
+            let reason = previous
+                .last_error
+                .as_ref()
+                .filter(|_| matches!(state, OtaUpdateState::Rollback));
+            let message = match reason {
+                Some(reason) => format!("the update was rolled back: {reason}"),
+                None => format!(
+                    "the update was rolled back: the device runs {} instead of the installed version",
+                    identity.version
+                ),
+            };
+            (OtaUpdateFailureCode::RolledBack, message)
+        };
+        if !self.outcome_reported {
+            warn!(%error, "update failed");
+            self.event(
+                DeviceEventSeverity::Error,
+                "update failed",
+                identity,
+                Some(&error),
+            )
+            .await;
+            self.outcome_reported = true;
+        }
+        Ok(PreviousAttemptOutcome::Failed(code, error))
     }
 
     /// Whether the device runs the version it installed before rebooting.

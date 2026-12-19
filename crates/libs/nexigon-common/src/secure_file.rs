@@ -111,19 +111,6 @@ fn read_sync(path: &Path, _repair_private_mode: bool) -> io::Result<Vec<u8>> {
     fs::read(path)
 }
 
-#[cfg(unix)]
-fn validate_regular_sync(path: &Path) -> io::Result<fs::Metadata> {
-    let metadata = fs::symlink_metadata(path)?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("{} is not a non-symlink regular file", path.display()),
-        ));
-    }
-    Ok(metadata)
-}
-
-#[cfg(not(unix))]
 fn validate_regular_sync(path: &Path) -> io::Result<fs::Metadata> {
     let metadata = fs::symlink_metadata(path)?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {

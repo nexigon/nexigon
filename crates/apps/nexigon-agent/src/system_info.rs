@@ -1,3 +1,5 @@
+//! Collect the system information and enabled agent capabilities reported to Nexigon Hub.
+
 use nexigon_api::types::properties::AgentCommandsConfig;
 use nexigon_api::types::properties::AgentConfig;
 use nexigon_api::types::properties::AgentInfo;
@@ -88,8 +90,11 @@ fn export_info(export: &HttpExport<'_>) -> ExportInfo {
     ExportInfo::Http(info)
 }
 
-/// Get Rugix-specific system information (if available).
+/// Probe Rugix Ctrl only in builds with system updates or Rugix Apps.
 fn get_rugix_info() -> Option<RugixSystemInfo> {
+    if !cfg!(any(feature = "system-updates", feature = "rugix-apps")) {
+        return None;
+    }
     std::process::Command::new("rugix-ctrl")
         .args(["system", "info", "--json"])
         .output()
@@ -107,34 +112,30 @@ fn get_rugix_info() -> Option<RugixSystemInfo> {
 
 /// Build agent config from the device configuration.
 fn build_agent_config(config: &Config) -> AgentConfig {
-    let terminal_enabled = crate::config::terminal_enabled(config);
+    let users = terminal_users(config);
     let commands_enabled = config
         .commands
         .as_ref()
         .and_then(|c| c.enabled)
         .unwrap_or(false);
-    AgentConfig::new()
+    let agent = AgentConfig::new()
         .with_terminal(Some(
             AgentTerminalConfig::new()
-                .with_enabled(Some(terminal_enabled))
-                .with_users(
-                    terminal_users(config).map(|value| value.into_iter().map(Into::into).collect()),
-                ),
+                .with_enabled(Some(users.is_some()))
+                .with_users(users.map(|value| value.into_iter().map(Into::into).collect())),
         ))
         .with_commands(Some(
             AgentCommandsConfig::new().with_enabled(Some(commands_enabled)),
-        ))
-        .with_docker(Some(crate::docker::agent_config(config)))
+        ));
+    #[cfg(feature = "docker")]
+    let agent = agent.with_docker(Some(crate::docker::agent_config(config)));
+    agent
 }
 
 /// Collect available terminal users from the config.
 fn terminal_users(config: &Config) -> Option<Vec<String>> {
-    let terminal = config.terminal.as_ref()?;
-    if !crate::config::terminal_enabled(config) {
-        return None;
-    }
-    let default_user = crate::config::terminal_user(config)?.to_owned();
-    let mut users = vec![default_user];
+    let (terminal, default_user) = crate::config::enabled_terminal(config)?;
+    let mut users = vec![default_user.to_owned()];
     if let Some(allowed) = &terminal.allowed_users {
         for user in allowed {
             if !users.iter().any(|existing| existing == user) {

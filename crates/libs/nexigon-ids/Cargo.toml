@@ -1,6 +1,7 @@
 [package]
 name = "nexigon-ids"
 edition = "2024"
+description = "Tagged identifiers and tokens for Nexigon"
 authors.workspace = true
 version.workspace = true
 license.workspace = true

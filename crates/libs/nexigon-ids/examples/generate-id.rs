@@ -1,4 +1,7 @@
-//! Generates a random id of with a given tag.
+//! Generate an ID locally from a literal tag, for example `d` for a device.
+//!
+//! This example prints the complete ID, even for secret tags. It does not
+//! create an entity or issue credentials in Nexigon Hub.
 
 use std::str::FromStr;
 

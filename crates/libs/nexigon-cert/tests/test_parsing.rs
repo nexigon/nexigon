@@ -1,3 +1,5 @@
+//! Check certificate parsing against a fixed PEM fixture.
+
 use nexigon_cert::Certificate;
 
 /// Test certificate in PEM format.

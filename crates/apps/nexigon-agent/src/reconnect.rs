@@ -112,7 +112,7 @@ impl Reconnector {
     }
 
     /// Credentials and transport configuration for a separate, authenticated probe.
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "network"))]
     pub(crate) fn client(&self) -> Arc<ClientBuilder> {
         self.client.clone()
     }
@@ -126,8 +126,8 @@ impl Reconnector {
     /// Establish the next connection, or return `None` once `shutdown` is
     /// cancelled.
     ///
-    /// Fails if the configuration prevents any connection, for example because
-    /// it disallows plaintext connections to a plaintext Hub URL.
+    /// Fails on permanent configuration errors, for example when the Hub URL
+    /// uses plaintext and the client has not explicitly enabled it.
     #[tracing::instrument(level = "debug", skip_all)]
     pub(crate) async fn connect(
         &mut self,

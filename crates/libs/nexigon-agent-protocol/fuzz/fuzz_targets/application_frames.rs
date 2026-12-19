@@ -1,3 +1,5 @@
+//! Exercise the command and terminal frame readers with arbitrary input.
+
 #![no_main]
 
 use std::sync::LazyLock;

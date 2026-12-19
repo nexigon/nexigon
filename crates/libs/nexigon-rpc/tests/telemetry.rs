@@ -1,3 +1,5 @@
+//! Check that RPC tracing omits action payloads.
+
 use std::io;
 use std::sync::Arc;
 use std::sync::Mutex;

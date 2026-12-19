@@ -1,20 +1,24 @@
+//! Generate a self-signed device certificate and write its private key to a separate
+//! file.
+
 use std::io;
 use std::io::Write;
 use std::path::Path;
 
 use nexigon_cert::generate_self_signed_certificate;
 
-pub fn main() {
+fn main() -> io::Result<()> {
     let args = std::env::args().skip(1).collect::<Vec<String>>();
     let [cert_path, key_path] = args.as_slice() else {
         eprintln!("usage: generate-cert <cert-path> <key-path>");
         std::process::exit(1);
     };
     let (certificate, key) = generate_self_signed_certificate();
-    atomic_write(Path::new(key_path), key.as_bytes(), 0o600).unwrap();
-    atomic_write(Path::new(cert_path), certificate.to_pem().as_bytes(), 0o644).unwrap();
+    atomic_write(Path::new(key_path), key.as_bytes(), 0o600)?;
+    atomic_write(Path::new(cert_path), certificate.to_pem().as_bytes(), 0o644)
 }
 
+/// On Unix, apply permissions before the file becomes visible at the destination.
 fn atomic_write(path: &Path, contents: &[u8], mode: u32) -> io::Result<()> {
     let parent = path
         .parent()

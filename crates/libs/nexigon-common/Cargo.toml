@@ -1,6 +1,7 @@
 [package]
 name = "nexigon-common"
 edition = "2024"
+description = "Repository commands and private file handling shared by Nexigon CLI and Agent"
 authors.workspace = true
 version.workspace = true
 license.workspace = true
@@ -13,17 +14,18 @@ clap = { workspace = true, features = ["derive"] }
 futures.workspace = true
 jiff.workspace = true
 nexigon-api.workspace = true
-nexigon-client.workspace = true
 nexigon-ids.workspace = true
+nexigon-rpc.workspace = true
 reqwest = { workspace = true, features = ["stream"] }
 serde.workspace = true
 serde_json.workspace = true
 si-crypto-hashes.workspace = true
+sidex.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-nexigon-rpc.workspace = true
 proptest = "1.7"
 tempfile = "3"
 

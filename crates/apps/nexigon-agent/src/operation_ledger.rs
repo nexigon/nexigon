@@ -25,19 +25,19 @@ const LEDGER_DIRECTORY_NAME: &str = "operation-executions";
 const TEMPORARY_LEDGER_ENTRY_PREFIX: &str = ".operation-execution-";
 const LARGE_LEDGER_ENTRY_COUNT: usize = 1_000;
 
-pub(super) enum PreviousExecution {
+pub(crate) enum PreviousExecution {
     None,
     InProgress,
     Completed(DeviceOperationStepReport),
 }
 
-pub(super) struct OperationLedger {
+pub(crate) struct OperationLedger {
     directory: PathBuf,
     entries: BTreeMap<String, OperationExecutionEntry>,
 }
 
 impl OperationLedger {
-    pub(super) async fn load(data_path: &Path) -> anyhow::Result<Self> {
+    pub(crate) async fn load(data_path: &Path) -> anyhow::Result<Self> {
         tokio::fs::create_dir_all(data_path)
             .await
             .with_context(|| format!("creating agent data directory {}", data_path.display()))?;
@@ -54,7 +54,7 @@ impl OperationLedger {
         Ok(ledger)
     }
 
-    pub(super) fn previous(
+    pub(crate) fn previous(
         &self,
         operation_id: &DeviceOperationId,
         step_index: u32,
@@ -68,7 +68,7 @@ impl OperationLedger {
         }
     }
 
-    pub(super) async fn mark_in_progress(
+    pub(crate) async fn mark_in_progress(
         &mut self,
         operation_id: &DeviceOperationId,
         step_index: u32,
@@ -86,7 +86,7 @@ impl OperationLedger {
         .await
     }
 
-    pub(super) async fn mark_completed(
+    pub(crate) async fn mark_completed(
         &mut self,
         operation_id: &DeviceOperationId,
         step_index: u32,
@@ -106,7 +106,7 @@ impl OperationLedger {
         .await
     }
 
-    pub(super) async fn remove(
+    pub(crate) async fn remove(
         &mut self,
         operation_id: &DeviceOperationId,
         step_index: u32,

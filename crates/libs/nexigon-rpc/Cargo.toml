@@ -1,6 +1,7 @@
 [package]
 name = "nexigon-rpc"
 edition = "2024"
+description = "Framing and resource limits for Nexigon action requests and responses"
 authors.workspace = true
 version.workspace = true
 license.workspace = true

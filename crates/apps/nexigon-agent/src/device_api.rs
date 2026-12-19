@@ -8,18 +8,18 @@
 
 use anyhow::Context;
 use anyhow::bail;
+#[cfg(all(target_os = "linux", feature = "network"))]
 use anyhow::ensure;
 use nexigon_api::Action;
 use nexigon_api::types::DeviceGroupMarker;
 use nexigon_api::types::actor::Actor;
 use nexigon_api::types::actor::GetActorAction;
-use nexigon_api::types::errors::ActionError;
 use nexigon_client::ClientError;
 use nexigon_client::ClientExecutor;
 use nexigon_client::Execute;
+use nexigon_client::ExecutionResult;
 use nexigon_ids::ids::DeviceId;
 use nexigon_multiplex::ConnectionRef;
-use nexigon_rpc::ExecuteError;
 
 /// Executor for actions of the Device API.
 #[derive(Debug)]
@@ -35,7 +35,7 @@ impl<E: Execute> DeviceExecutor<E> {
     pub async fn execute<A: Action + DeviceGroupMarker>(
         &mut self,
         action: A,
-    ) -> Result<Result<A::Output, ActionError>, ExecuteError> {
+    ) -> ExecutionResult<A::Output> {
         self.0.execute(action).await
     }
 
@@ -51,6 +51,7 @@ impl<E: Execute> DeviceExecutor<E> {
         };
         Ok(DeviceIdentity {
             id: actor.device_id,
+            #[cfg(all(target_os = "linux", feature = "network"))]
             network_management_enabled: response.network_management_enabled == Some(true),
         })
     }
@@ -73,9 +74,11 @@ pub async fn connect_device_executor(
 /// Capabilities belong to the Hub that authenticated this device.
 pub(crate) struct DeviceIdentity {
     pub(crate) id: DeviceId,
+    #[cfg(all(target_os = "linux", feature = "network"))]
     network_management_enabled: bool,
 }
 
+#[cfg(all(target_os = "linux", feature = "network"))]
 impl DeviceIdentity {
     pub(crate) fn require_network_management(&self) -> anyhow::Result<()> {
         ensure!(

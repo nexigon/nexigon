@@ -1,6 +1,54 @@
-//! Nexigon Hub API client.
+//! Execute typed actions on Nexigon Hub over a shared WebSocket connection.
+//!
+//! [`ClientBuilder::connect`] authenticates and returns a [`WebsocketConnection`].
+//! Use [`WebsocketConnection::make_ref`] to get a handle. Pass that handle to
+//! [`connect_executor`] to open a channel for actions.
+//!
+//! Every channel depends on the connection being polled to send and receive
+//! data. For outbound calls, [`WebsocketConnection::spawn`] polls the connection
+//! in a Tokio task and rejects incoming channel requests. To serve incoming
+//! channels too, poll the connection as a [`Stream`] and handle those requests.
+//!
+//! Each [`ClientExecutor`] runs one action at a time. Open another executor on
+//! the same connection for concurrent calls. Use the re-exported [`Execute`]
+//! trait when a function should also work with the agent's local executor.
+//!
+//! # Example
+//!
+//! This example prints the actor, the identity authenticated by Nexigon Hub.
+//! Add `nexigon-api`, `nexigon-client` and Tokio with the `macros` and
+//! `rt-multi-thread` features to your project.
+//!
+//! Set `NEXIGON_URL` to the HTTPS URL of your Hub instance. Create a
+//! personal API token in your Hub user settings and set `NEXIGON_USER_TOKEN`
+//! to the entire secret, including the `u_sk_` prefix.
+//!
+//! In `.await??`, the first `?` propagates an exchange failure and the second
+//! propagates a rejected action. After a rejection the executor is reusable.
+//! After an interrupted exchange open a new executor. See [`ExecutionResult`].
+//! The connection task logs connection errors internally.
+//!
+//! ```no_run
+//! use nexigon_api::types::actor::GetActorAction;
+//! use nexigon_client::{ClientBuilder, ClientToken, connect_executor};
+//!
+//! #[tokio::main]
+//! async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let url = std::env::var("NEXIGON_URL")?.parse()?;
+//!     let token = std::env::var("NEXIGON_USER_TOKEN")?.parse()?;
+//!     let connection = ClientBuilder::new(url, ClientToken::UserToken(token))
+//!         .connect().await?;
+//!     let mut handle = connection.make_ref();
+//!     let driver = connection.spawn();
+//!     let mut executor = connect_executor(&mut handle).await?;
+//!     let response = executor.execute(GetActorAction::new()).await??;
+//!     println!("{}", response.actor);
+//!     handle.terminate();
+//!     driver.await?;
+//!     Ok(())
+//! }
+//! ```
 
-use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -39,7 +87,8 @@ use nexigon_multiplex::ConnectionError;
 use nexigon_multiplex::ConnectionEvent;
 use nexigon_multiplex::ConnectionLimits;
 use nexigon_multiplex::ConnectionRef;
-use nexigon_rpc::ExecuteError;
+pub use nexigon_rpc::Execute;
+pub use nexigon_rpc::ExecutionResult;
 
 use crate::external_key::ExternalSigningKey;
 use crate::websocket::WebSocketTransport;
@@ -227,7 +276,7 @@ impl ClientToken {
     }
 }
 
-/// Client builder.
+/// Configure authentication, transport policy and channel limits for [`Self::connect`].
 #[derive(Debug)]
 pub struct ClientBuilder {
     /// Server URL.
@@ -709,29 +758,37 @@ impl From<ConnectionError<WebSocketTransport<MaybeTlsStream<TcpStream>>>> for Cl
 /// This is a special type of [`nexigon_multiplex::Connection`].
 #[derive(Debug)]
 pub struct WebsocketConnection {
-    /// Underling connection.
+    /// Multiplexed transport shared by all channels.
     connection: nexigon_multiplex::Connection<WebSocketTransport<MaybeTlsStream<TcpStream>>>,
 }
 
 impl WebsocketConnection {
-    /// Return a reference to the underlying connection.
+    /// Obtain a handle for opening channels and terminating the connection.
     pub fn make_ref(&self) -> ConnectionRef {
         self.connection.make_ref()
     }
 
-    /// Spawn a new task polling the connection.
-    pub fn spawn(mut self) -> tokio::task::JoinHandle<()> {
+    /// Drive outbound channels in a Tokio task. Incoming channel requests
+    /// are rejected. Use [`ConnectionRef::terminate`] to stop the task.
+    ///
+    /// Dropping the returned join handle detaches the task.
+    pub fn spawn(self) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
-            while let Some(event) = self.connection.next().await {
-                match event {
-                    Ok(_) => { /* ignore all events */ }
-                    Err(error) => {
-                        error!("connection error: {error}");
-                        break;
-                    }
-                }
+            if let Err(error) = self.drive().await {
+                error!("connection error: {error}");
             }
         })
+    }
+
+    /// Drive outbound channels until the connection closes or fails.
+    /// Like [`Self::spawn`], this rejects incoming channel requests.
+    pub async fn drive(mut self) -> Result<(), ClientError> {
+        while let Some(event) = self.next().await {
+            if let ConnectionEvent::RequestChannel(request) = event? {
+                request.reject(b"");
+            }
+        }
+        Ok(())
     }
 }
 
@@ -761,7 +818,7 @@ pub async fn connect_executor(
     Ok(ClientExecutor::new(channel))
 }
 
-/// Executor for executing [`Action`]s on the Nexigon Hub server.
+/// An executor for [`Action`]s on the Nexigon Hub server.
 #[derive(Debug)]
 pub struct ClientExecutor {
     /// Channel for sending and receiving data.
@@ -775,33 +832,14 @@ impl ClientExecutor {
     }
 
     /// Execute the given [`Action`] on the Nexigon Hub server.
-    pub async fn execute<A: Action>(
-        &mut self,
-        action: A,
-    ) -> Result<Result<A::Output, ActionError>, ExecuteError> {
+    pub async fn execute<A: Action>(&mut self, action: A) -> ExecutionResult<A::Output> {
         let (tx, rx) = self.channel.split_mut();
         nexigon_rpc::execute(&action, rx, tx).await
     }
 }
 
-/// Common interface for executors that can run Nexigon Hub actions.
-///
-/// Implemented by both [`ClientExecutor`] (direct hub link) and
-/// [`local::LocalExecutor`] (via the agent local API socket), so callers
-/// can be written generically against whichever transport is in use.
-pub trait Execute {
-    /// Execute the given [`Action`] and return its result.
-    fn execute<A: Action>(
-        &mut self,
-        action: A,
-    ) -> impl Future<Output = Result<Result<A::Output, ActionError>, ExecuteError>>;
-}
-
 impl Execute for ClientExecutor {
-    async fn execute<A: Action>(
-        &mut self,
-        action: A,
-    ) -> Result<Result<A::Output, ActionError>, ExecuteError> {
+    async fn execute<A: Action>(&mut self, action: A) -> ExecutionResult<A::Output> {
         ClientExecutor::execute(self, action).await
     }
 }

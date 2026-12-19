@@ -1,8 +1,8 @@
 //! Policies that decide when a device may attempt an update.
 //!
-//! These functions are pure: they evaluate maintenance windows, retry delays,
-//! and spreads for a given point in time, and apply the configuration property
-//! to the defaults as a JSON merge patch.
+//! Evaluate maintenance windows, retry delays and spreads at the supplied time.
+//! If a retry would exceed the timestamp range, log a warning and stop retries.
+//! Apply the configuration property to the defaults as a JSON merge patch.
 
 use std::time::Duration;
 
@@ -82,39 +82,89 @@ pub(crate) fn retry_policy_with_defaults(
     policy: Option<&OtaUpdateRetryPolicy>,
 ) -> OtaUpdateRetryPolicy {
     let mut policy = policy.cloned().unwrap_or_else(OtaUpdateRetryPolicy::new);
-    policy.initial_delay_secs = Some(
-        policy
-            .initial_delay_secs
-            .unwrap_or(DEFAULT_INITIAL_RETRY_DELAY_SECS),
-    );
-    policy.max_delay_secs = Some(
-        policy
-            .max_delay_secs
-            .unwrap_or(DEFAULT_MAX_RETRY_DELAY_SECS),
-    );
+    let (initial, max) = retry_delays(&policy);
+    policy.initial_delay_secs = Some(initial);
+    policy.max_delay_secs = Some(max);
     policy
 }
 
-/// Time until the next attempt after the given number of consecutive failures.
-///
-/// Returns `None` if no further attempt is allowed: the retry limit has been
-/// reached and the policy has no cooldown.
-pub(crate) fn retry_delay(policy: &OtaUpdateRetryPolicy, failures: u32) -> Option<Duration> {
-    if policy
-        .max_attempts
-        .is_some_and(|max_attempts| failures >= max_attempts)
-    {
-        return policy
-            .cooldown_secs
-            .map(|cooldown| Duration::from_secs(u64::from(cooldown)));
+fn retry_delays(policy: &OtaUpdateRetryPolicy) -> (u32, u32) {
+    (
+        policy
+            .initial_delay_secs
+            .unwrap_or(DEFAULT_INITIAL_RETRY_DELAY_SECS),
+        policy
+            .max_delay_secs
+            .unwrap_or(DEFAULT_MAX_RETRY_DELAY_SECS),
+    )
+}
+
+/// How the last check affects the schedule for this target.
+pub(crate) enum RetrySchedule {
+    Fresh,
+    Failed,
+    Resume(Option<Timestamp>),
+}
+
+/// A cooldown resets the count only when the next attempt becomes due.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RetryDecision {
+    Exhausted,
+    WaitUntil(Timestamp),
+    Ready { failures: u32 },
+}
+
+impl RetrySchedule {
+    pub(crate) fn decide(
+        self,
+        retry: &OtaUpdateRetryPolicy,
+        failures: u32,
+        now: Timestamp,
+    ) -> RetryDecision {
+        let exhausted = retry.max_attempts.is_some_and(|max| failures >= max);
+        let at = match self {
+            Self::Fresh => Some(now),
+            Self::Failed => {
+                let delay = if exhausted {
+                    let Some(seconds) = retry.cooldown_secs else {
+                        return RetryDecision::Exhausted;
+                    };
+                    Duration::from_secs(u64::from(seconds))
+                } else {
+                    backoff(retry, failures)
+                };
+                match now.checked_add(delay) {
+                    Ok(at) => Some(at),
+                    Err(error) => {
+                        tracing::warn!(%error, "retry deadline is out of range, stopping retries");
+                        return RetryDecision::Exhausted;
+                    }
+                }
+            }
+            Self::Resume(None) if !exhausted => Some(now),
+            Self::Resume(at) => at,
+        };
+        match at {
+            None => RetryDecision::Exhausted,
+            Some(at) if at > now => RetryDecision::WaitUntil(at),
+            Some(_) => RetryDecision::Ready {
+                failures: if exhausted { 0 } else { failures },
+            },
+        }
     }
-    let policy = retry_policy_with_defaults(Some(policy));
-    let initial = u64::from(policy.initial_delay_secs.unwrap_or_default());
-    let max = u64::from(policy.max_delay_secs.unwrap_or_default());
+}
+
+/// Exponential backoff, capped at the configured maximum.
+fn backoff(policy: &OtaUpdateRetryPolicy, failures: u32) -> Duration {
+    let (initial, max) = retry_delays(policy);
     let factor = 1u64
         .checked_shl(failures.saturating_sub(1))
         .unwrap_or(u64::MAX);
-    Some(Duration::from_secs(initial.saturating_mul(factor).min(max)))
+    Duration::from_secs(
+        u64::from(initial)
+            .saturating_mul(factor)
+            .min(u64::from(max)),
+    )
 }
 
 /// Position of a device in the spreads of a target version, in `[0, 1)`.
@@ -304,13 +354,40 @@ mod tests {
             .with_max_attempts(Some(5))
             .with_initial_delay_secs(Some(900))
             .with_max_delay_secs(Some(3600));
+        let now = Timestamp::UNIX_EPOCH;
         let delays = (1..=4)
-            .map(|failures| retry_delay(&policy, failures).unwrap().as_secs())
+            .map(|failures| {
+                crate::reconcile::next_retry(&policy, failures, now)
+                    .unwrap()
+                    .as_second()
+            })
             .collect::<Vec<_>>();
         assert_eq!(delays, [900, 1800, 3600, 3600]);
-        assert_eq!(retry_delay(&policy, 5), None);
+        assert_eq!(crate::reconcile::next_retry(&policy, 5, now), None);
+        assert_eq!(
+            RetrySchedule::Resume(None).decide(&policy, 4, now),
+            RetryDecision::Ready { failures: 4 }
+        );
+        assert_eq!(
+            RetrySchedule::Resume(None).decide(&policy, 5, now),
+            RetryDecision::Exhausted
+        );
+
         let policy = policy.with_cooldown_secs(Some(86400));
-        assert_eq!(retry_delay(&policy, 5), Some(Duration::from_secs(86400)));
+        let at = crate::reconcile::next_retry(&policy, 5, now).unwrap();
+        assert_eq!(at.as_second(), 86400);
+        assert_eq!(
+            crate::reconcile::next_retry(&policy, 5, Timestamp::MAX),
+            None
+        );
+        assert_eq!(
+            RetrySchedule::Resume(Some(at)).decide(&policy, 5, now),
+            RetryDecision::WaitUntil(at)
+        );
+        assert_eq!(
+            RetrySchedule::Resume(Some(at)).decide(&policy, 5, at),
+            RetryDecision::Ready { failures: 0 }
+        );
     }
 
     /// The documented test vector of the spread specification.

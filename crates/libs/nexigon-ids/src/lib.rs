@@ -8,21 +8,29 @@
 //! - [`FlatRawId`]: Base 58 numeric string.
 //! - [`DatedRawId`]: Base 58 numeric string with a datetime prefix.
 //!
-//! Internally, entities in the database may have sequential numeric ids, however,
-//! Nexigon's APIs work exclusively with entity ids as defined here. These ids have the
-//! advantage that they cannot be guessed and that they carry a type prefix enabling a
-//! user/developer to immediately see what type of entity is identified. This design has
-//! been inspired by Stripe's ids.[^1]
-//!
-//! Ids can be randomly generated or derived from a sequence of bytes, e.g., a hash, using
-//! a variation of the NTRU Prime encoding.[^2]
+//! Nexigon uses tagged IDs in its public API even when the database uses
+//! sequential numbers internally. The random part of a generated ID makes
+//! it difficult to guess. The tag identifies the entity type, a convention
+//! inspired by Stripe.[^1] IDs can also be derived from bytes using a
+//! variation of the NTRU Prime encoding.[^2]
 //!
 //! [^1]: <https://dev.to/stripe/designing-apis-for-humans-object-ids-3o5a>
 //! [^2]: <https://carlmastrangelo.com/blog/a-better-base-58-encoding>
 //!
-//! We use the same schema for secret ids, e.g., user and project access tokens. As a
-//! security precaution, the [`Display`][std::fmt::Display] and [`Debug`] implementations
-//! of secret ids will not include the raw id.
+//! A public ID such as [`ids::DeviceId`] round-trips through its display
+//! representation. Its tag prevents parsing it as a project ID.
+//!
+//! ```
+//! use nexigon_ids::{Generate, ids::{DeviceId, ProjectId}};
+//!
+//! let id = DeviceId::generate();
+//! let text = id.to_string();
+//! assert_eq!(text.parse::<DeviceId>().unwrap(), id);
+//! assert!(text.parse::<ProjectId>().is_err());
+//! ```
+//!
+//! For secret IDs such as access tokens, [`std::fmt::Display`] and
+//! [`std::fmt::Debug`] hide the raw ID. [`Id::stringify`] exposes the full value.
 
 use std::fmt::Write;
 use std::str::FromStr;
@@ -48,19 +56,17 @@ const ALPHABET_BASE36: &[char; 36] = &[
     'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
 ];
 
-/// Lookup table for base 58 digits.
-const BASE58_DIGITS: &[u8] = &[
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 1, 2, 3, 4, 5, 6, 7, 8, 255, 255,
-    255, 255, 255, 255, 255, 9, 10, 11, 12, 13, 14, 15, 16, 255, 17, 18, 19, 20, 21, 255, 22, 23,
-    24, 25, 26, 27, 28, 29, 30, 31, 32, 255, 255, 255, 255, 255, 255, 33, 34, 35, 36, 37, 38, 39,
-    40, 41, 42, 43, 255, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 255, 255, 255,
-    255, 255,
-];
-
-/// Numeric base of ids (`58`).
-const BASE: u32 = 58;
+/// Derive validation and generation from the same alphabet.
+const BASE: u32 = ALPHABET_BASE58.len() as u32;
+const BASE58_DIGITS: [bool; 128] = {
+    let mut valid = [false; 128];
+    let mut i = 0;
+    while i < ALPHABET_BASE58.len() {
+        valid[ALPHABET_BASE58[i] as usize] = true;
+        i += 1;
+    }
+    valid
+};
 
 /// Tagged id.
 pub trait Id {
@@ -79,14 +85,7 @@ pub trait Id {
         hasher.update(self.tag().as_str());
         hasher.update("_");
         hasher.update(self.raw().as_str());
-        let mut out = String::new();
-        encoding::encode(
-            &mut out,
-            ALPHABET_BASE36,
-            u16::MAX.into(),
-            &hasher.finalize(),
-        );
-        out
+        encoding::encode(ALPHABET_BASE36, &hasher.finalize())
     }
 }
 
@@ -531,7 +530,7 @@ define_types! {
 /// Check whether a character is a base 58 digit.
 fn is_base58_digit(c: char) -> bool {
     if u32::from(c) < 128 {
-        BASE58_DIGITS[c as usize] != u8::MAX
+        BASE58_DIGITS[c as usize]
     } else {
         false
     }
@@ -743,38 +742,7 @@ impl FlatRawId {
 
     /// Create a raw id from the given bytes.
     pub(crate) fn from_bytes(bytes: &[u8]) -> Self {
-        /// Limit parameter of the NTRU Prime encoding.
-        const LIMIT: u32 = u16::MAX as u32;
-
-        fn emit_digit(str: &mut String, digit: u32, base: u32) -> (u32, u32) {
-            str.push(ALPHABET_BASE58[(digit % BASE) as usize]);
-            (digit / BASE, base.div_ceil(BASE))
-        }
-
-        fn from_bytes_rec(str: &mut String, bytes: &[u8]) -> (u32, u32) {
-            match bytes.len() {
-                0 => (0, 0),
-                1 => (bytes[0] as u32, 256),
-                _ => {
-                    let mid = bytes.len() / 2;
-                    let (first_digit, first_base) = from_bytes_rec(str, &bytes[..mid]);
-                    let (second_digit, second_base) = from_bytes_rec(str, &bytes[mid..]);
-                    let mut base = first_base * second_base;
-                    let mut digit = first_digit + second_digit * first_base;
-                    while base >= LIMIT {
-                        (digit, base) = emit_digit(str, digit, base);
-                    }
-                    (digit, base)
-                }
-            }
-        }
-
-        let mut str = String::new();
-        let (mut digit, mut base) = from_bytes_rec(&mut str, bytes);
-        while base > 1 {
-            (digit, base) = emit_digit(&mut str, digit, base);
-        }
-        Self::from_raw_unchecked(RawId::new(str))
+        Self::from_raw_unchecked(RawId::new(encoding::encode(ALPHABET_BASE58, bytes)))
     }
 
     /// Generate a random raw id with the given size.
@@ -825,7 +793,7 @@ pub mod errors {
 
     /// Invalid tag error.
     #[derive(Debug)]
-    pub struct InvalidTagError(pub(super) ());
+    pub struct InvalidTagError(pub(crate) ());
 
     impl InvalidTagError {
         /// Create an error.
@@ -900,14 +868,17 @@ mod tests {
         ids::AuditLogEventId::from_str("audit_ev_20250721-1133-ArDVfyQp").unwrap();
     }
 
+    /// Both encodings must stay compatible with previously issued fingerprints.
     #[test]
-    pub fn test_device_fingerprint() {
+    fn device_fingerprint_encodings() {
+        let id = ids::DeviceFingerprint::from_data(b"abc");
         assert_eq!(
-            ids::DeviceFingerprint::from_data(b"abc")
-                .raw()
-                .as_str()
-                .len(),
-            Tag::DeviceFingerprint.raw_size()
+            id.raw().as_str(),
+            "6BQUZrqBEiScJvnefdnSDXDBrr6DfPSUiWNNS7wXu5R3"
+        );
+        assert_eq!(
+            id.base36_fingerprint(),
+            "fgndb38c60jcjvtct6bht7s4279f0hxct0uaso1jmh5r6qk8b6"
         );
     }
 }

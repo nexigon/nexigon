@@ -14,9 +14,6 @@ import pagination::PageRequest
 import profiles::AssignedDeviceProfile
 import profiles::DeviceProfileAssignment
 import profiles::DeviceProfileId
-import profiles::DeviceProfileMode
-import projects::DeploymentToken
-import projects::DeploymentTokenId
 import projects::ProjectId
 import properties::DeviceCommandManifest
 

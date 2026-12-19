@@ -23,7 +23,11 @@ record Config {
     /// Required for static deployments. If omitted, the agent reads
     /// provisioned credentials from `credentials.json` in `data-path`.
     token?: DeploymentToken,
-    /// Fingerprint script.
+    /// Script that writes stable device identity bytes to stdout. Relative
+    /// paths resolve against the directory containing the agent configuration.
+    /// The agent uses every byte, including trailing newlines. If the script
+    /// exits unsuccessfully, the agent logs a warning and still uses stdout
+    /// to preserve the identity of existing devices.
     fingerprint_script: PathBuf,
     /// Persistent agent data directory.
     ///
@@ -610,8 +614,7 @@ record HttpExportConfig {
     /// Name of the export, shown to users.
     #[deprecated(
         since = "0.8",
-        note = "Use `id` and `title`.",
-        remove_in = "1.0"
+        note = "Use `id` and `title`. Scheduled for removal in Nexigon Agent 1.0."
     )]
     name?: string,
     /// Localhost port the service listens on; also authorizes raw TCP forwarding.

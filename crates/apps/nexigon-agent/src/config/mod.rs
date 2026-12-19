@@ -2,7 +2,7 @@
 //!
 //! Exposes the Sidex-generated [`Config`] and related types, plus helpers that
 //! determine which forwarding and terminal requests the configuration permits.
-//! [`exports`] checks the configured exports.
+//! `exports` checks the configured exports.
 
 sidex::include_bundle!(
     #[allow(warnings)]
@@ -14,6 +14,37 @@ pub use generated::commands;
 pub use generated::config::*;
 pub use generated::firewall;
 pub use generated::operation_ledger;
+
+/// Check that each enabled integration has its required Cargo feature.
+/// Disabled sections may be shared across images with different feature sets.
+pub(crate) fn validate_integration_features(config: &Config) -> anyhow::Result<()> {
+    let Some(integrations) = &config.integrations else {
+        return Ok(());
+    };
+    macro_rules! require_feature {
+        ($feature:literal, $section:expr) => {
+            if !cfg!(feature = $feature)
+                && $section.as_ref().is_some_and(|s| s.enabled == Some(true))
+            {
+                anyhow::bail!("agent was built without the '{}' Cargo feature", $feature);
+            }
+        };
+    }
+
+    require_feature!("docker", integrations.docker);
+    require_feature!("firewall", integrations.firewall);
+    require_feature!("network", integrations.network);
+    require_feature!("system-runtime", integrations.system_runtime);
+    require_feature!("systemd", integrations.systemd);
+    if let Some(rugix) = &integrations.rugix {
+        require_feature!("rugix-apps", rugix.apps);
+        require_feature!("system-updates", rugix.system_updates);
+    }
+    if let Some(rauc) = &integrations.rauc {
+        require_feature!("system-updates", rauc.system_updates);
+    }
+    Ok(())
+}
 
 /// Default maximum number of simultaneously open multiplex channels.
 pub(crate) const DEFAULT_MAX_CHANNELS: u32 = 512;
@@ -104,11 +135,17 @@ pub fn tcp_forwarding_allowed(config: &Config, port: u16) -> bool {
 
 /// Terminal service is available only when it is explicitly enabled.
 pub fn terminal_enabled(config: &Config) -> bool {
-    config
+    enabled_terminal(config).is_some()
+}
+
+/// Return the enabled terminal configuration and its syntactically valid default
+/// username.
+pub(crate) fn enabled_terminal(config: &Config) -> Option<(&TerminalConfig, &str)> {
+    let terminal = config
         .terminal
         .as_ref()
-        .is_some_and(|terminal| terminal.enabled == Some(true))
-        && terminal_user(config).is_some()
+        .filter(|t| t.enabled == Some(true))?;
+    Some((terminal, terminal_user(config)?))
 }
 
 /// Return the syntactically usable terminal user, preserving the legacy `root` default.
@@ -132,6 +169,49 @@ mod tests {
     use super::multiplex_settings;
     use super::terminal_enabled;
     use super::terminal_user;
+    use super::validate_integration_features;
+
+    /// Shared configurations may mention omitted integrations, but enabling one must
+    /// fail.
+    #[test]
+    fn only_enabled_integrations_require_their_cargo_feature() {
+        for (section, feature, available) in [
+            ("docker", "docker", cfg!(feature = "docker")),
+            ("firewall", "firewall", cfg!(feature = "firewall")),
+            ("network", "network", cfg!(feature = "network")),
+            ("systemd", "systemd", cfg!(feature = "systemd")),
+            (
+                "system-runtime",
+                "system-runtime",
+                cfg!(feature = "system-runtime"),
+            ),
+            ("rugix.apps", "rugix-apps", cfg!(feature = "rugix-apps")),
+            (
+                "rugix.system-updates",
+                "system-updates",
+                cfg!(feature = "system-updates"),
+            ),
+            (
+                "rauc.system-updates",
+                "system-updates",
+                cfg!(feature = "system-updates"),
+            ),
+        ] {
+            for enabled in [false, true] {
+                let input = format!(
+                    "fingerprint-script = 'unused'\n[integrations.{section}]\nenabled = {enabled}"
+                );
+                let config: Config = toml::from_str(&input).unwrap();
+                let result = validate_integration_features(&config);
+                if enabled && !available {
+                    let error = result.unwrap_err().to_string();
+                    assert!(error.contains(feature), "{section}: {error}");
+                } else {
+                    result.unwrap();
+                }
+            }
+        }
+    }
 
     /// The configuration parser rejects invalid ports and preserves the full valid range.
     #[test]

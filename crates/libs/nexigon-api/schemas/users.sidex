@@ -1,6 +1,5 @@
 //! Actions and types related to users.
 
-import actor::Actor
 import authorization::ActionAuthorization
 import datetime::Timestamp
 import devices::DeviceId

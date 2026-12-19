@@ -1,6 +1,7 @@
 [package]
 name = "nexigon-agent"
 edition = "2024"
+description = "On-device agent for Nexigon Hub"
 version = "0.7.0"
 authors.workspace = true
 license.workspace = true
@@ -14,9 +15,27 @@ path = "src/lib.rs"
 name = "nexigon-agent"
 path = "src/main.rs"
 
+[features]
+default = [
+    "docker",
+    "firewall",
+    "network",
+    "rugix-apps",
+    "system-runtime",
+    "system-updates",
+    "systemd",
+]
+docker = ["dep:bytes", "reqwest/stream"]
+firewall = []
+network = ["dep:zbus"]
+rugix-apps = []
+system-runtime = ["dep:system-runtime-spec"]
+system-updates = []
+systemd = ["dep:zbus"]
+
 [dependencies]
 anyhow.workspace = true
-bytes.workspace = true
+bytes = { workspace = true, optional = true }
 clap.workspace = true
 futures.workspace = true
 jiff.workspace = true
@@ -34,7 +53,7 @@ nexigon-version.workspace = true
 rand.workspace = true
 regex.workspace = true
 reportify.workspace = true
-reqwest = { workspace = true, features = ["json", "stream"] }
+reqwest = { workspace = true, features = ["json"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -47,19 +66,20 @@ tokio.workspace = true
 tokio-util.workspace = true
 toml.workspace = true
 tracing.workspace = true
-zbus.workspace = true
+zbus = { workspace = true, optional = true }
 
 [build-dependencies]
 sidex-build-rs.workspace = true
 
 [dev-dependencies]
+bytes.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-system-runtime-spec.workspace = true
+system-runtime-spec = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies.nix]
 version = "0.29"

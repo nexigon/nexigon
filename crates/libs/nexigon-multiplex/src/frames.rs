@@ -36,7 +36,7 @@ macro_rules! define_frame_types {
         paste::paste! {
             /// A frame.
             #[derive(Debug, Clone)]
-            pub(super) enum Frame<B = Bytes> {
+            pub(crate) enum Frame<B = Bytes> {
                 $(
                     $(#[$meta])*
                     $name([<Frame $name>]<B>),
@@ -257,8 +257,8 @@ macro_rules! define_frame_types {
         paste::paste! {
             $(#[$meta])*
             #[derive(Debug, Clone)]
-            pub(super) struct [<Frame $name>]<B = Bytes> {
-                pub(super) bytes: B
+            pub(crate) struct [<Frame $name>]<B = Bytes> {
+                pub(crate) bytes: B
             }
         }
     };
@@ -389,7 +389,7 @@ pub enum InvalidFrameError {
 }
 
 /// Abstraction for frame fields.
-pub(super) trait FieldType: Sized {
+pub(crate) trait FieldType: Sized {
     /// Size of the field and `None` for dynamically-sized fields.
     const FIELD_SIZE: Option<usize>;
 

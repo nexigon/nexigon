@@ -2,6 +2,9 @@
 //!
 //! Commands write enveloped NDJSON lines to stdout. Each line is a JSON object
 //! with a `type` field. Unknown types are ignored for forward compatibility.
+//! Each `Output` or `Item` must include `data`. Use `null` for an explicit JSON
+//! null. The agent ignores malformed lines, including frames missing `data`,
+//! and keeps the last valid `Output`.
 
 /// JSON value.
 alias JsonValue: json

@@ -73,6 +73,7 @@ impl<E: Execute> Hub<E> {
         self.details.clear();
     }
 
+    #[cfg(all(target_os = "linux", feature = "network"))]
     pub(crate) async fn require_network_management(&mut self) -> anyhow::Result<()> {
         self.executor.identity().await?.require_network_management()
     }
@@ -340,9 +341,9 @@ mod tests {
     use nexigon_api::types::errors::ActionError;
     use nexigon_api::types::errors::ActionErrorKind;
     use nexigon_api::types::repositories::ResolvePackageVersionByPathSuccess;
+    use nexigon_client::ExecutionResult;
     use nexigon_ids::ids::PackageId;
     use nexigon_ids::ids::RepositoryId;
-    use nexigon_rpc::ExecuteError;
 
     use super::*;
 
@@ -403,10 +404,7 @@ mod tests {
     struct ResolutionExecutor(VecDeque<Result<ResolvePackageVersionByPathOutput, ActionError>>);
 
     impl Execute for ResolutionExecutor {
-        async fn execute<A: Action>(
-            &mut self,
-            _action: A,
-        ) -> Result<Result<A::Output, ActionError>, ExecuteError> {
+        async fn execute<A: Action>(&mut self, _action: A) -> ExecutionResult<A::Output> {
             assert_eq!(A::NAME, ResolvePackageVersionByPathAction::NAME);
             Ok(self
                 .0

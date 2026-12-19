@@ -1,5 +1,5 @@
-//! Commands that start, stop, roll back, and remove apps that the
-//! configuration does not manage.
+//! Commands that request a check, read logs, start, stop, roll back, and remove apps that
+//! the configuration does not manage.
 //!
 //! The configuration determines the state of a managed app, and the next check
 //! would undo a change of it, so the commands reject managed apps. Each command
@@ -8,16 +8,54 @@
 //! completion once it has started, even if the command is cancelled, for
 //! example because the connection is lost.
 
+use std::sync::Arc;
+
+use nexigon_api::types::properties::DeviceCommandDescriptor;
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
 
 use super::AppControl;
 use super::rugix::RugixApps;
+use crate::handlers::CommandRegistry;
+
+/// Route lifecycle commands through the same controls as automatic updates.
+pub(crate) fn register(registry: &mut CommandRegistry, apps: &AppControl) {
+    registry.register_notification(
+        DeviceCommandDescriptor::new(super::CHECK_COMMAND)
+            .with_description(Some("Request an immediate check of Rugix Apps.".into()))
+            .with_category(Some("Rugix Apps".into())),
+        apps.check_requested.clone(),
+    );
+    for command in AppCommand::ALL {
+        let apps = apps.clone();
+        registry.register_builtin(
+            DeviceCommandDescriptor::new(command.name())
+                .with_description(Some(command.description().into()))
+                .with_category(Some("Rugix Apps".into()))
+                .with_input(Some(AppCommand::input_schema().into())),
+            Arc::new(move |input, _items| {
+                let apps = apps.clone();
+                Box::pin(async move { apps.run_command(command, input).await.map(|()| None) })
+            }),
+        );
+    }
+    registry.register_builtin(
+        DeviceCommandDescriptor::new(super::logs::LOGS_COMMAND)
+            .with_description(Some(
+                "Get the most recent log records of an app's workload.".into(),
+            ))
+            .with_category(Some("Rugix Apps".into()))
+            .with_input(Some(super::logs::input_schema().into())),
+        Arc::new(|input, _items| {
+            Box::pin(async move { super::logs::read_logs(input).await.map(Some) })
+        }),
+    );
+}
 
 /// Command that changes an app that the configuration does not manage.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum AppCommand {
+enum AppCommand {
     Start,
     Stop,
     Rollback,
@@ -25,10 +63,10 @@ pub(crate) enum AppCommand {
 }
 
 impl AppCommand {
-    pub(crate) const ALL: [Self; 4] = [Self::Start, Self::Stop, Self::Rollback, Self::Remove];
+    const ALL: [Self; 4] = [Self::Start, Self::Stop, Self::Rollback, Self::Remove];
 
     /// Name of the device command.
-    pub(crate) fn name(self) -> &'static str {
+    fn name(self) -> &'static str {
         match self {
             Self::Start => "nexigon.rugix-apps.start",
             Self::Stop => "nexigon.rugix-apps.stop",
@@ -37,7 +75,7 @@ impl AppCommand {
         }
     }
 
-    pub(crate) fn description(self) -> &'static str {
+    fn description(self) -> &'static str {
         match self {
             Self::Start => "Start an app that the configuration does not manage.",
             Self::Stop => "Stop an app that the configuration does not manage.",
@@ -51,7 +89,7 @@ impl AppCommand {
     }
 
     /// JSON Schema of the input, which names the app.
-    pub(crate) fn input_schema() -> Value {
+    fn input_schema() -> Value {
         json!({
             "type": "object",
             "properties": {
@@ -70,11 +108,7 @@ struct Input {
 
 impl AppControl {
     /// Run an app command and return its error message if it fails.
-    pub(crate) async fn run_command(
-        &self,
-        command: AppCommand,
-        input: Value,
-    ) -> Result<(), String> {
+    async fn run_command(&self, command: AppCommand, input: Value) -> Result<(), String> {
         let Input { app } =
             serde_json::from_value(input).map_err(|error| format!("invalid input: {error}"))?;
         check_app_name(&app)?;

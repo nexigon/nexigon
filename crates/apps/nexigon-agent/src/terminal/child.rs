@@ -54,7 +54,7 @@ struct ProcessCredentials {
 /// Fully allocated child state. The pointer arrays refer to buffers owned by the
 /// adjacent `CString` vectors; those heap allocations remain stable when this
 /// structure is moved.
-pub(super) struct PreparedChild {
+pub(crate) struct PreparedChild {
     credentials: Credentials,
     credential_mode: CredentialMode,
     cwd: CString,
@@ -67,7 +67,7 @@ pub(super) struct PreparedChild {
 }
 
 /// Build the production login-shell invocation before forking.
-pub(super) fn prepare(user: &User, shell: &str, arg0: &str) -> anyhow::Result<PreparedChild> {
+pub(crate) fn prepare(user: &User, shell: &str, arg0: &str) -> anyhow::Result<PreparedChild> {
     let argv = vec![CString::new(arg0).context("terminal shell argument contains a NUL byte")?];
     prepare_with_argv(user, shell, argv)
 }
@@ -442,7 +442,7 @@ fn same_supplementary_group_set(
 
 /// Enter the production child path. This function never returns and therefore
 /// never runs Rust destructors in the post-fork process.
-pub(super) unsafe fn enter(prepared: &mut PreparedChild) -> ! {
+pub(crate) unsafe fn enter(prepared: &mut PreparedChild) -> ! {
     let mut syscalls = LinuxChildSyscalls;
     // SAFETY: The caller is the single-threaded `forkpty` child and `prepared`
     // owns every buffer referenced by the raw syscall arguments.

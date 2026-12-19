@@ -11,7 +11,13 @@ installer/test-install-hub.sh
 shellcheck scripts/check.sh scripts/fmt.sh scripts/fix.sh scripts/generate-api.sh scripts/build-binaries.sh scripts/upload-binaries.sh
 cargo deny check
 cargo fmt --check
+(
+    export RUSTDOCFLAGS="${RUSTDOCFLAGS:-} -D warnings"
+    cargo doc --locked --workspace --all-features --no-deps
+    cargo doc --locked --workspace --all-features --no-deps --document-private-items
+)
 cargo clippy --all-targets --all-features -- -D warnings
+cargo clippy -p nexigon-agent --no-default-features --all-targets -- -D warnings
 taplo fmt --check
 
 for directory in \
@@ -26,3 +32,5 @@ for directory in \
         sidex check
     )
 done
+
+bash scripts/generate-api.sh --check

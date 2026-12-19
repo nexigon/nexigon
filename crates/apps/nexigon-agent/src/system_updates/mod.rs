@@ -20,6 +20,7 @@ use std::time::Duration;
 use anyhow::bail;
 use futures::FutureExt;
 use jiff::tz::TimeZone;
+use nexigon_api::types::properties::DeviceCommandDescriptor;
 use nexigon_ids::ids::DeviceId;
 use tokio::sync::Mutex;
 use tokio::sync::Notify;
@@ -29,6 +30,7 @@ use tracing::info;
 use tracing::warn;
 
 use crate::config::Config;
+use crate::handlers::CommandRegistry;
 use crate::hub_link::HubLink;
 use crate::reconcile::DEFAULT_CHECK_INTERVAL;
 use crate::reconcile::DEFAULT_CHECK_JITTER;
@@ -49,6 +51,16 @@ pub use updater::SystemUpdater;
 
 /// Device command that requests an immediate check.
 pub(crate) const CHECK_COMMAND: &str = "nexigon.ota.check";
+
+/// Let an operator wake the update loop between scheduled checks.
+pub(crate) fn register(registry: &mut CommandRegistry, check_requested: Arc<Notify>) {
+    registry.register_notification(
+        DeviceCommandDescriptor::new(CHECK_COMMAND)
+            .with_description(Some("Request an immediate system update check.".into()))
+            .with_category(Some("OTA".into())),
+        check_requested,
+    );
+}
 
 /// Time to wait for a requested reboot before checking again.
 const REBOOT_TIMEOUT: Duration = Duration::from_secs(10 * 60);

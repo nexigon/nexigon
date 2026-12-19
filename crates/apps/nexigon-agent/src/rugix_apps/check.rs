@@ -78,6 +78,8 @@ use crate::reconcile::hub::check_format;
 use crate::reconcile::hub::rugix_bundle_hash;
 use crate::reconcile::hub::truncate_event_text;
 use crate::reconcile::next_retry;
+use crate::reconcile::policy::RetryDecision;
+use crate::reconcile::policy::RetrySchedule;
 use crate::reconcile::policy::SpreadState;
 use crate::reconcile::policy::retry_policy_with_defaults;
 use crate::reconcile::policy::spread_position;
@@ -478,48 +480,41 @@ impl Checker {
         let previous = app
             .previous
             .filter(|previous| previous.target_version_id.as_ref() == Some(target_id));
-        let mut failures = previous
-            .and_then(|previous| previous.failure_count)
-            .unwrap_or(0);
-        // An installation that completed before the agent stopped is no failure.
-        let interrupted = previous.is_some_and(|previous| match previous.state {
-            Some(RugixAppUpdateState::Installing) => target_generation.is_none(),
-            Some(RugixAppUpdateState::Activating) => true,
-            _ => false,
-        });
-        if interrupted {
-            let error = "the update was interrupted";
-            warn!(app = app.name, error, "app update failed");
-            self.event(
-                app.name,
-                DeviceEventSeverity::Error,
-                "app update failed",
-                target_id,
-                Some(error),
-            )
-            .await;
-            failures += 1;
-            app_status.failure_code = Some(RugixAppFailureCode::Interrupted);
-            app_status.last_error = Some(error.into());
-        } else if let Some(previous) = previous {
-            // The error of the last failed attempt stays until the attempt succeeds.
-            app_status.failure_code = previous.failure_code.clone();
-            app_status.last_error = previous.last_error.clone();
-        }
-        let limit_reached = retry
-            .max_attempts
-            .is_some_and(|max_attempts| failures >= max_attempts);
-        let retry_at = if interrupted {
-            next_retry(&retry, failures, now)
-        } else if previous.is_some_and(|previous| keeps_retry_schedule(previous.state.as_ref())) {
-            // Without a scheduled attempt, only a reached limit stops attempts.
-            match previous.and_then(|previous| previous.next_attempt_at) {
-                Some(at) => Some(at.into()),
-                None if limit_reached => None,
-                None => Some(now),
+        let (schedule, failures) = if let Some(previous) = previous {
+            let failures = previous.failure_count.unwrap_or(0);
+            // An installation that completed before the agent stopped is no failure.
+            let interrupted = match previous.state {
+                Some(RugixAppUpdateState::Installing) => target_generation.is_none(),
+                Some(RugixAppUpdateState::Activating) => true,
+                _ => false,
+            };
+            if interrupted {
+                let error = "the update was interrupted";
+                warn!(app = app.name, error, "app update failed");
+                self.event(
+                    app.name,
+                    DeviceEventSeverity::Error,
+                    "app update failed",
+                    target_id,
+                    Some(error),
+                )
+                .await;
+                app_status.failure_code = Some(RugixAppFailureCode::Interrupted);
+                app_status.last_error = Some(error.into());
+                (RetrySchedule::Failed, failures.saturating_add(1))
+            } else {
+                // The error of the last failed attempt stays until the attempt succeeds.
+                app_status.failure_code = previous.failure_code.clone();
+                app_status.last_error = previous.last_error.clone();
+                let schedule = if keeps_retry_schedule(previous.state.as_ref()) {
+                    RetrySchedule::Resume(previous.next_attempt_at.map(Into::into))
+                } else {
+                    RetrySchedule::Fresh
+                };
+                (schedule, failures)
             }
         } else {
-            Some(now)
+            (RetrySchedule::Fresh, 0)
         };
         app_status.failure_count = Some(failures);
 
@@ -543,20 +538,18 @@ impl Checker {
                 ));
             }
         }
-        match retry_at {
-            None => return Ok(app_status.with_state(Some(RugixAppUpdateState::Failed))),
-            Some(retry_at) if now < retry_at => {
+        let failures = match schedule.decide(&retry, failures, now) {
+            RetryDecision::Exhausted => {
+                return Ok(app_status.with_state(Some(RugixAppUpdateState::Failed)));
+            }
+            RetryDecision::WaitUntil(retry_at) => {
                 return Ok(app_status
                     .with_state(Some(RugixAppUpdateState::Failed))
                     .with_next_attempt_at(Some(retry_at.into())));
             }
-            Some(_) if limit_reached => {
-                // The cooldown has ended, so a new round of attempts begins.
-                failures = 0;
-                app_status.failure_count = Some(0);
-            }
-            Some(_) => {}
-        }
+            RetryDecision::Ready { failures } => failures,
+        };
+        app_status.failure_count = Some(failures);
 
         // A halted app is not interrupted, so the maintenance window does not
         // restrict switching it to the target version.
@@ -790,7 +783,7 @@ impl Checker {
             Some(&error),
         )
         .await;
-        let failures = failures + 1;
+        let failures = failures.saturating_add(1);
         app_status
             .with_state(Some(RugixAppUpdateState::Failed))
             .with_failure_count(Some(failures))

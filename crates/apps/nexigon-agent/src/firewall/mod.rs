@@ -11,10 +11,10 @@
 //! `nexigon-agent firewall restore` runs during boot, applies the configuration
 //! that the agent applied last. Until the device first applies its
 //! configuration, the initial rules of the agent configuration apply, for
-//! example to allow pairing. [`reset_for_pairing`] returns to them when the
+//! example to allow pairing. `reset_for_pairing` returns to them when the
 //! agent lost its provisioned credentials.
 //!
-//! [`run`] checks the configuration periodically and when the
+//! The agent checks the configuration periodically and when the
 //! `nexigon.firewall.check` command requests it. It follows changes of the
 //! ruleset with `nft monitor`, so that it reports them shortly after they
 //! settle and restores the managed table when it is missing or its chains no
@@ -28,6 +28,7 @@ use std::time::Duration;
 use anyhow::Context;
 use nexigon_api::types::firewall::FirewallConfig;
 use nexigon_api::types::firewall::FirewallDump;
+use nexigon_api::types::properties::DeviceCommandDescriptor;
 use nexigon_ids::ids::DeviceId;
 use tokio::io::AsyncBufReadExt;
 use tokio::process::Command;
@@ -39,6 +40,7 @@ use tracing::info;
 use tracing::warn;
 
 use crate::config::Config;
+use crate::handlers::CommandRegistry;
 use crate::hub_link::HubLink;
 use crate::reconcile::DEFAULT_CHECK_JITTER;
 use crate::reconcile::error_delay;
@@ -53,6 +55,28 @@ mod state;
 use check::Checker;
 use nftables::Ruleset;
 use policy::Policy;
+
+/// Expose both the firewall check and a live nftables dump.
+pub(crate) fn register(registry: &mut CommandRegistry, check_requested: Arc<Notify>) {
+    registry.register_notification(
+        DeviceCommandDescriptor::new(CHECK_COMMAND)
+            .with_description(Some("Request an immediate firewall check.".into()))
+            .with_category(Some("Firewall".into())),
+        check_requested,
+    );
+    registry.register_builtin(
+        DeviceCommandDescriptor::new(DUMP_COMMAND)
+            .with_description(Some("Get the complete nftables ruleset.".into()))
+            .with_category(Some("Firewall".into())),
+        Arc::new(|_, _items| {
+            Box::pin(async move {
+                serde_json::to_value(dump().await)
+                    .map(Some)
+                    .map_err(|error| error.to_string())
+            })
+        }),
+    );
+}
 
 /// Device command that requests an immediate check.
 pub(crate) const CHECK_COMMAND: &str = "nexigon.firewall.check";

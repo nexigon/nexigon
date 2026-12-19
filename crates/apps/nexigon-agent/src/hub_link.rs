@@ -16,9 +16,9 @@ use nexigon_agent_api::types::status::HubConnected;
 use nexigon_agent_api::types::status::HubConnectionStatus;
 use nexigon_agent_api::types::status::HubDisconnected;
 use nexigon_api::Action;
-use nexigon_api::types::errors::ActionError;
 use nexigon_client::ClientExecutor;
 use nexigon_client::Execute;
+use nexigon_client::ExecutionResult;
 use nexigon_ids::ids::DeviceId;
 use nexigon_multiplex::ConnectionRef;
 use nexigon_rpc::ExecuteError;
@@ -90,10 +90,7 @@ impl HubLink {
     }
 
     /// State of the connection to Nexigon Hub.
-    #[cfg_attr(
-        not(target_os = "linux"),
-        expect(dead_code, reason = "used by the System Runtime integration")
-    )]
+    #[cfg(all(target_os = "linux", feature = "system-runtime"))]
     pub(crate) fn connection_state(&self) -> HubConnectionState {
         let state = self.state.borrow();
         match &state.connection {
@@ -115,10 +112,7 @@ impl HubLink {
     /// Wait until the state of the link changes after the last call.
     ///
     /// Never completes once the agent has stopped.
-    #[cfg_attr(
-        not(target_os = "linux"),
-        expect(dead_code, reason = "used by the System Runtime integration")
-    )]
+    #[cfg(all(target_os = "linux", feature = "system-runtime"))]
     pub(crate) async fn changed(&mut self) {
         if self.state.changed().await.is_err() {
             std::future::pending::<()>().await;
@@ -155,10 +149,7 @@ impl HubLink {
 }
 
 /// State of the connection to Nexigon Hub.
-#[cfg_attr(
-    not(target_os = "linux"),
-    expect(dead_code, reason = "used by the System Runtime integration")
-)]
+#[cfg(all(target_os = "linux", feature = "system-runtime"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HubConnectionState {
     /// The agent has not yet completed its first connection attempt.
@@ -231,10 +222,7 @@ pub(crate) struct LinkExecutor {
 }
 
 impl Execute for LinkExecutor {
-    async fn execute<A: Action>(
-        &mut self,
-        action: A,
-    ) -> Result<Result<A::Output, ActionError>, ExecuteError> {
+    async fn execute<A: Action>(&mut self, action: A) -> ExecutionResult<A::Output> {
         let Some((session, mut connection)) = self.link.current() else {
             return Err(ExecuteError::Write(io::Error::new(
                 io::ErrorKind::NotConnected,

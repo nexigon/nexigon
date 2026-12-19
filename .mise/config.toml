@@ -22,7 +22,7 @@ run = "bash \"{{config_root}}/scripts/fix.sh\""
 [tasks.doc]
 shell = "nix develop \"{{config_root}}\" --command bash -euo pipefail -c"
 description = "Generate Rust documentation."
-run = "cargo doc --all-features --document-private-items"
+run = "cargo doc --workspace --no-deps --all-features --document-private-items"
 
 [tasks.test]
 shell = "nix develop \"{{config_root}}\" --command bash -euo pipefail -c"

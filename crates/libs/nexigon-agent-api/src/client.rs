@@ -1,16 +1,20 @@
-//! Client for the agent local API Unix socket.
+//! Use the agent's Unix socket to query its status or call Nexigon Hub.
 //!
-//! Lets in-host code execute hub actions through the agent's existing
-//! connection instead of opening a fresh hub link of its own, and query the
-//! agent's status.
+//! Pass the agent's socket path (by default [`crate::DEFAULT_SOCKET_PATH`])
+//! to [`fetch_status`] to check its connection to Nexigon Hub. Status remains
+//! available while the agent is disconnected.
+//!
+//! With an active Hub connection, [`connect_local_executor`] returns a
+//! [`LocalExecutor`] that implements
+//! [`nexigon_rpc::Execute`]. The agent forwards actions over its existing
+//! Hub connection using the device's identity.
 
 use std::io;
 use std::path::Path;
 
 use nexigon_api::Action;
-use nexigon_api::types::errors::ActionError;
-use nexigon_client::Execute;
-use nexigon_rpc::ExecuteError;
+use nexigon_rpc::Execute;
+use nexigon_rpc::ExecutionResult;
 use thiserror::Error;
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
@@ -28,7 +32,7 @@ use crate::types::status::AgentStatus;
 
 /// Connect to the agent's local API and request the `executor` endpoint.
 ///
-/// Performs the handshake defined by [`nexigon_agent_api`] and returns a
+/// Performs the handshake defined by [the local API](crate) and returns a
 /// [`LocalExecutor`] that speaks `nexigon-rpc` over the resulting stream.
 pub async fn connect_local_executor(
     socket_path: &Path,
@@ -54,22 +58,15 @@ pub struct LocalExecutor {
 impl LocalExecutor {
     /// Execute an [`Action`] and return its result.
     ///
-    /// The outer `Result` reports framing-level failures (transport,
-    /// malformed responses); the inner `Result` reports the hub-side
-    /// [`ActionError`].
-    pub async fn execute<A: Action>(
-        &mut self,
-        action: A,
-    ) -> Result<Result<A::Output, ActionError>, ExecuteError> {
+    /// [`ExecutionResult`] distinguishes a failed exchange from an
+    /// action error returned by the endpoint.
+    pub async fn execute<A: Action>(&mut self, action: A) -> ExecutionResult<A::Output> {
         nexigon_rpc::execute(&action, &mut self.rx, &mut self.tx).await
     }
 }
 
 impl Execute for LocalExecutor {
-    async fn execute<A: Action>(
-        &mut self,
-        action: A,
-    ) -> Result<Result<A::Output, ActionError>, ExecuteError> {
+    async fn execute<A: Action>(&mut self, action: A) -> ExecutionResult<A::Output> {
         LocalExecutor::execute(self, action).await
     }
 }

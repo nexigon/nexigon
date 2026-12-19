@@ -3,7 +3,10 @@
 use std::fmt;
 use std::str::FromStr;
 
+use anyhow::Context;
+use anyhow::bail;
 use nexigon_client::ClientToken;
+use nexigon_common::secure_file;
 use nexigon_ids::AnyId;
 use nexigon_ids::Id;
 use nexigon_ids::ids::OrganizationApiToken;
@@ -95,6 +98,102 @@ sidex::include_bundle!(
 );
 pub use generated::config::*;
 
+fn local_path() -> anyhow::Result<PathBuf> {
+    let directory =
+        std::env::current_dir().context("unable to determine current working directory")?;
+    Ok(directory.join(".nexigon-cli.toml"))
+}
+
+fn user_path() -> Option<PathBuf> {
+    std::env::home_dir().map(|home| home.join(".nexigon/cli.toml"))
+}
+
+/// Prefer an explicit path, then the current directory, then the user configuration.
+fn config_path(path: Option<PathBuf>) -> anyhow::Result<PathBuf> {
+    if let Some(path) = path {
+        return Ok(path);
+    }
+    let local = local_path()?;
+    if local.try_exists().context("checking local configuration")? {
+        return Ok(local);
+    }
+    if let Some(path) = user_path()
+        && path.try_exists().context("checking user configuration")?
+    {
+        return Ok(path);
+    }
+    bail!("unable to find configuration file")
+}
+
+/// Read credentials without following a symlink or printing the token on parse errors.
+pub(crate) async fn load(path: Option<PathBuf>) -> anyhow::Result<Config> {
+    let path = config_path(path)?;
+    let bytes = secure_file::read_private(&path)
+        .await
+        .with_context(|| format!("reading configuration {path:?}"))?;
+    let text = std::str::from_utf8(&bytes).context("config is not valid UTF-8")?;
+    parse_config(text).with_context(|| format!("cannot parse config {path:?}"))
+}
+
+fn parse_config(text: &str) -> anyhow::Result<Config> {
+    toml::from_str(text).map_err(|error| {
+        // TOML diagnostics include the offending source line, which can contain a token.
+        // Only pass through diagnostics that cannot contain values from the file.
+        let message = error.message().trim();
+        if matches!(message, "missing field `hub-url`" | "missing field `token`") {
+            return anyhow::anyhow!("{message}");
+        }
+        if message.starts_with("token:") {
+            return InvalidAuthenticationToken.into();
+        }
+        let line = error.span().map(|span| {
+            text.as_bytes()[..span.start]
+                .iter()
+                .filter(|&&b| b == b'\n')
+                .count()
+                + 1
+        });
+        match line {
+            Some(line) => anyhow::anyhow!("invalid configuration near line {line}"),
+            None => {
+                anyhow::anyhow!("expected hub-url and a Nexigon user or organization API token")
+            }
+        }
+    })
+}
+
+/// Prompt on a blocking thread and save the credentials in the selected location.
+pub(crate) async fn configure(local: bool) -> anyhow::Result<()> {
+    let config_path = if local {
+        local_path()?
+    } else {
+        user_path().context("unable to determine home directory")?
+    };
+    let config = tokio::task::spawn_blocking(|| -> anyhow::Result<Config> {
+        let hub_url = dialoguer::Input::new()
+            .with_prompt("Nexigon Hub URL")
+            .default("https://eu.nexigon.cloud".to_owned())
+            .interact()?;
+        let token = dialoguer::Password::new()
+            .with_prompt("User or Organization API Token")
+            .interact()?;
+        Ok(Config {
+            hub_url: hub_url.into(),
+            token: token.parse()?,
+        })
+    })
+    .await??;
+    secure_file::write_private(
+        &config_path,
+        toml::to_string_pretty(&config).context("serializing CLI configuration")?,
+        !local,
+    )
+    .await
+    .with_context(|| format!("unable to write config file: {config_path:?}"))?;
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use nexigon_ids::Generate;
@@ -105,6 +204,7 @@ mod tests {
 
     use super::AuthenticationToken;
     use super::Config;
+    use super::parse_config;
 
     // Existing user-token configurations remain valid and serializable.
     #[test]
@@ -147,6 +247,18 @@ mod tests {
         let error = token.parse::<AuthenticationToken>().unwrap_err();
 
         assert!(!error.to_string().contains(&token));
+
+        let text = format!("hub-url = 'https://hub.example.test'\ntoken = '{token}'");
+        let error = parse_config(&text).unwrap_err();
+        assert!(!format!("{error:#}").contains(&token));
+        assert!(error.is::<super::InvalidAuthenticationToken>());
+        let missing = parse_config("hub-url = 'https://hub.example.test'").unwrap_err();
+        assert_eq!(missing.to_string(), "missing field `token`");
+
+        let malformed = format!("{text} invalid");
+        let error = parse_config(&malformed).unwrap_err();
+        assert!(!format!("{error:#}").contains(&token));
+        assert!(error.to_string().contains("line 2"));
     }
 
     // Diagnostics identify the token kind without disclosing the credential.

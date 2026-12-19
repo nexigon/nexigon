@@ -1,6 +1,7 @@
 [package]
 name = "nexigon-api"
 edition = "2024"
+description = "Typed Nexigon Hub actions and their input and output types"
 authors.workspace = true
 version.workspace = true
 license.workspace = true
