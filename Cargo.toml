@@ -53,7 +53,7 @@ zbus = { version = "6.6", default-features = false, features = [
 ] }
 
 # In-House Crates
-reportify = { git = "https://github.com/silitics/si-rust-libs.git" }
+reportify = "0.4"
 si-crypto-hashes = "0.1"
 si-observability = { version = "0.1.4", features = ["otlp", "clap4"] }
 sidex = { version = "0.6.2", features = ["serde-1", "jiff-02", "serde_json-1"] }

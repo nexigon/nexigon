@@ -99,12 +99,12 @@ fn get_rugix_info() -> Option<RugixSystemInfo> {
         .args(["system", "info", "--json"])
         .output()
         .ok()
-        .and_then(|output| serde_json::from_slice(&output.stdout).log_ok())
+        .and_then(|output| serde_json::from_slice(&output.stdout).log_error())
         .map(|mut info: RugixSystemInfo| {
             if info.build.is_none() {
                 info.build = std::fs::read_to_string("/etc/rugix/system-build-info.json")
                     .ok()
-                    .and_then(|build_info| serde_json::from_str(&build_info).log_ok());
+                    .and_then(|build_info| serde_json::from_str(&build_info).log_error());
             }
             info
         })
