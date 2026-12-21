@@ -77,6 +77,9 @@
   change under a checkpoint and verifies a fresh connection to Nexigon Hub
   before saving the profile. `protected-interfaces` keeps named interfaces
   under local control.
+- The NixOS module puts Docker on the service path when the Rugix apps
+  integration is enabled and Docker is enabled, because Rugix Ctrl runs
+  `docker` for Compose apps.
 - The Nix package builds with nixpkgs 26.11, which links AWS-LC from nixpkgs
   instead of building the vendored copy.
 
