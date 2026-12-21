@@ -174,6 +174,18 @@ impl RpcAdmission {
         self.response.global.available_permits()
     }
 
+    async fn reserve_request(&self, actor_key: &str) -> Result<Reservation, ExecuteError> {
+        Reservation::acquire(&self.request, actor_key, MAX_INPUT_SIZE, self.deadline())
+            .await
+            .map_err(|_| ExecuteError::WriteTimeout)
+    }
+
+    async fn reserve_response(&self, actor_key: &str) -> Result<Reservation, WriteError> {
+        Reservation::acquire(&self.response, actor_key, MAX_OUTPUT_SIZE, self.deadline())
+            .await
+            .map_err(|_| WriteError::Timeout)
+    }
+
     fn deadline(&self) -> Instant {
         // Configuration is validated as non-zero and at most five minutes.
         Instant::now() + self.body_timeout
@@ -322,7 +334,6 @@ pub trait Execute {
 pub type ExecutionResult<T> = Result<Result<T, ActionError>, ExecuteError>;
 
 /// Execute an action over the given transport.
-#[tracing::instrument(level = Level::DEBUG, skip_all, fields(action.name = A::NAME))]
 pub async fn execute<A: Action, R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     action: &A,
     rx: R,
@@ -332,66 +343,39 @@ pub async fn execute<A: Action, R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
 }
 
 /// Execute an action with explicit shared memory admission and actor identity.
-#[tracing::instrument(level = Level::DEBUG, skip_all, fields(action.name = A::NAME))]
 pub async fn execute_with_admission<A: Action, R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     action: &A,
+    rx: R,
+    tx: W,
+    admission: &RpcAdmission,
+    actor_key: &str,
+) -> ExecutionResult<A::Output> {
+    validate_action_name(A::NAME).map_err(ExecuteError::ActionNameTooLarge)?;
+    let reservation = admission.reserve_request(actor_key).await?;
+    let request = reservation.encode(action)?;
+    let output = exchange(A::NAME, request, rx, tx, admission, actor_key).await?;
+    serde_json::from_slice::<ActionResult<A::Output>>(&output.bytes)
+        .map_err(ExecuteError::MalformedOutput)
+        .map(Into::into)
+}
+
+// Keep the concurrent read and write independent of the action type.
+#[tracing::instrument(level = Level::DEBUG, skip_all, fields(action.name = name))]
+async fn exchange<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+    name: &str,
+    request: OutgoingBody,
     mut rx: R,
     mut tx: W,
     admission: &RpcAdmission,
     actor_key: &str,
-) -> ExecutionResult<A::Output> {
+) -> Result<AdmittedBody, ExecuteError> {
     debug!("executing action");
-    validate_action_name(A::NAME).map_err(ExecuteError::ActionNameTooLarge)?;
-    let name_size = u16::try_from(A::NAME.len())
-        .map_err(|_| ExecuteError::ActionNameTooLarge(A::NAME.len()))?;
-
-    let write_deadline = admission.deadline();
-    let request_permit = tokio::time::timeout_at(
-        write_deadline,
-        admission.request.acquire(
-            actor_key,
-            u32::try_from(MAX_INPUT_SIZE).expect("input limit fits u32"),
-        ),
-    )
-    .await
-    .map_err(|_| ExecuteError::WriteTimeout)?;
-    let input = match serialize_bounded(action, MAX_INPUT_SIZE) {
-        Ok(input) => input,
-        Err(BoundedSerializationError::TooLarge(size)) => {
-            return Err(ExecuteError::InputTooLarge(size));
-        }
-        Err(BoundedSerializationError::Allocation) => {
-            return Err(ExecuteError::BufferAllocation);
-        }
-        Err(BoundedSerializationError::Serialization(error)) => {
-            return Err(ExecuteError::Serialization(error));
-        }
-    };
-    if Instant::now() >= write_deadline {
-        return Err(ExecuteError::WriteTimeout);
-    }
-    let input_size =
-        u32::try_from(input.len()).map_err(|_| ExecuteError::InputTooLarge(input.len()))?;
-    let request_permit = request_permit.shrink_to(input_size);
-
+    let name_size = u16::try_from(name.len()).expect("validated action name fits u16");
     let (_, output) = tokio::try_join!(
         async {
-            write_all_until(&mut tx, &name_size.to_be_bytes(), write_deadline)
-                .await
-                .map_err(map_execute_write)?;
-            write_all_until(&mut tx, A::NAME.as_bytes(), write_deadline)
-                .await
-                .map_err(map_execute_write)?;
-            write_all_until(&mut tx, &input_size.to_be_bytes(), write_deadline)
-                .await
-                .map_err(map_execute_write)?;
-            write_all_until(&mut tx, &input, write_deadline)
-                .await
-                .map_err(map_execute_write)?;
-            flush_until(&mut tx, write_deadline)
-                .await
-                .map_err(map_execute_write)?;
-            drop(request_permit);
+            write_all_until(&mut tx, &name_size.to_be_bytes(), request.deadline).await?;
+            write_all_until(&mut tx, name.as_bytes(), request.deadline).await?;
+            request.write_to(&mut tx).await?;
             trace!("done sending action");
             Ok(())
         },
@@ -425,9 +409,7 @@ pub async fn execute_with_admission<A: Action, R: AsyncRead + Unpin, W: AsyncWri
             })
         }
     )?;
-    serde_json::from_slice::<ActionResult<A::Output>>(&output.bytes)
-        .map_err(ExecuteError::MalformedOutput)
-        .map(Into::into)
+    Ok(output)
 }
 
 fn validate_action_name(name: &str) -> Result<(), usize> {
@@ -636,7 +618,6 @@ pub enum ReadError {
 }
 
 /// Write an action result using process-wide default admission.
-#[tracing::instrument(level = Level::DEBUG, skip_all)]
 pub async fn write_action_result<T: ::sidex::Shaped + ::sidex::Encode, W: AsyncWrite + Unpin>(
     result: ActionResult<T>,
     tx: W,
@@ -645,60 +626,18 @@ pub async fn write_action_result<T: ::sidex::Shaped + ::sidex::Encode, W: AsyncW
 }
 
 /// Write an action result using explicit shared memory admission.
-#[tracing::instrument(level = Level::DEBUG, skip_all)]
 pub async fn write_action_result_with_admission<
     T: ::sidex::Shaped + ::sidex::Encode,
     W: AsyncWrite + Unpin,
 >(
     result: ActionResult<T>,
-    mut tx: W,
+    tx: W,
     admission: &RpcAdmission,
     actor_key: &str,
 ) -> Result<(), WriteError> {
-    let deadline = admission.deadline();
-    // The final size is not known before serialization. Reserve the protocol
-    // maximum first, serialize into a hard-bounded fallible writer, then return
-    // unused permits. Concurrent serializers therefore remain bounded too.
-    let permit = tokio::time::timeout_at(
-        deadline,
-        admission.response.acquire(
-            actor_key,
-            u32::try_from(MAX_OUTPUT_SIZE).expect("output limit fits u32"),
-        ),
-    )
-    .await
-    .map_err(|_| WriteError::Timeout)?;
-    let result = match serialize_bounded(&result, MAX_OUTPUT_SIZE) {
-        Ok(result) => result,
-        Err(BoundedSerializationError::TooLarge(size)) => {
-            return Err(WriteError::OutputTooLarge(size));
-        }
-        Err(BoundedSerializationError::Allocation) => {
-            return Err(WriteError::BufferAllocation);
-        }
-        Err(BoundedSerializationError::Serialization(error)) => {
-            return Err(WriteError::Serialization(error));
-        }
-    };
-    if Instant::now() >= deadline {
-        return Err(WriteError::Timeout);
-    }
-    let result_size =
-        u32::try_from(result.len()).map_err(|_| WriteError::OutputTooLarge(result.len()))?;
-    let permit = permit.shrink_to(result_size);
-
-    debug!("sending action result");
-    write_all_until(&mut tx, &result_size.to_be_bytes(), deadline)
-        .await
-        .map_err(map_result_write)?;
-    write_all_until(&mut tx, &result, deadline)
-        .await
-        .map_err(map_result_write)?;
-    flush_until(&mut tx, deadline)
-        .await
-        .map_err(map_result_write)?;
-    drop(permit);
-    debug!("done sending action result");
+    let reservation = admission.reserve_response(actor_key).await?;
+    let response = reservation.encode(&result)?;
+    response.write_to(tx).await?;
     Ok(())
 }
 
@@ -722,37 +661,84 @@ pub enum WriteError {
     OutputTooLarge(usize),
 }
 
-#[derive(Debug)]
+// Reserve the maximum before serialization. The encoded frame retains only
+// the bytes it needs, with the original deadline covering the entire write.
+struct Reservation {
+    permit: MemoryPermit,
+    limit: usize,
+    deadline: Instant,
+}
+
+impl Reservation {
+    async fn acquire(
+        pool: &WeightedPool,
+        actor_key: &str,
+        limit: usize,
+        deadline: Instant,
+    ) -> Result<Self, tokio::time::error::Elapsed> {
+        let size = u32::try_from(limit).expect("RPC body limit fits u32");
+        let permit = tokio::time::timeout_at(deadline, pool.acquire(actor_key, size)).await?;
+        Ok(Self {
+            permit,
+            limit,
+            deadline,
+        })
+    }
+
+    fn encode(self, value: &impl Serialize) -> Result<OutgoingBody, FrameError> {
+        let bytes = serialize_bounded(value, self.limit)?;
+        if Instant::now() >= self.deadline {
+            return Err(FrameError::Timeout);
+        }
+        let size = u32::try_from(bytes.len()).expect("bounded RPC body fits u32");
+        Ok(OutgoingBody {
+            bytes,
+            _permit: self.permit.shrink_to(size),
+            deadline: self.deadline,
+        })
+    }
+}
+
+struct OutgoingBody {
+    bytes: Vec<u8>,
+    _permit: MemoryPermit,
+    deadline: Instant,
+}
+
+impl OutgoingBody {
+    #[tracing::instrument(level = Level::DEBUG, skip_all)]
+    async fn write_to<W: AsyncWrite + Unpin>(self, mut writer: W) -> Result<(), FrameError> {
+        let size = (self.bytes.len() as u32).to_be_bytes();
+        write_all_until(&mut writer, &size, self.deadline).await?;
+        write_all_until(&mut writer, &self.bytes, self.deadline).await?;
+        flush_until(&mut writer, self.deadline).await
+    }
+}
+
 struct AdmittedBody {
     bytes: Vec<u8>,
     _permit: MemoryPermit,
-}
-
-#[derive(Debug)]
-enum TimedIoError {
-    Io(io::Error),
-    Timeout,
 }
 
 async fn write_all_until<W: AsyncWrite + Unpin>(
     writer: &mut W,
     buffer: &[u8],
     deadline: Instant,
-) -> Result<(), TimedIoError> {
+) -> Result<(), FrameError> {
     tokio::time::timeout_at(deadline, writer.write_all(buffer))
         .await
-        .map_err(|_| TimedIoError::Timeout)?
-        .map_err(TimedIoError::Io)
+        .map_err(|_| FrameError::Timeout)?
+        .map_err(FrameError::Io)
 }
 
 async fn flush_until<W: AsyncWrite + Unpin>(
     writer: &mut W,
     deadline: Instant,
-) -> Result<(), TimedIoError> {
+) -> Result<(), FrameError> {
     tokio::time::timeout_at(deadline, writer.flush())
         .await
-        .map_err(|_| TimedIoError::Timeout)?
-        .map_err(TimedIoError::Io)
+        .map_err(|_| FrameError::Timeout)?
+        .map_err(FrameError::Io)
 }
 
 async fn read_body<R: AsyncRead + Unpin>(
@@ -829,38 +815,47 @@ fn map_execute_body_read(error: BodyReadError) -> ExecuteError {
     }
 }
 
-fn map_execute_write(error: TimedIoError) -> ExecuteError {
-    match error {
-        TimedIoError::Io(error) => ExecuteError::Write(error),
-        TimedIoError::Timeout => ExecuteError::WriteTimeout,
-    }
-}
-
-fn map_result_write(error: TimedIoError) -> WriteError {
-    match error {
-        TimedIoError::Io(error) => WriteError::Write(error),
-        TimedIoError::Timeout => WriteError::Timeout,
-    }
-}
-
 #[derive(Debug)]
-enum BoundedSerializationError {
+enum FrameError {
+    Io(io::Error),
+    Timeout,
     TooLarge(usize),
     Allocation,
     Serialization(serde_json::Error),
 }
 
-fn serialize_bounded<T: Serialize>(
-    value: &T,
-    limit: usize,
-) -> Result<Vec<u8>, BoundedSerializationError> {
+impl From<FrameError> for ExecuteError {
+    fn from(error: FrameError) -> Self {
+        match error {
+            FrameError::Io(error) => Self::Write(error),
+            FrameError::Timeout => Self::WriteTimeout,
+            FrameError::TooLarge(size) => Self::InputTooLarge(size),
+            FrameError::Allocation => Self::BufferAllocation,
+            FrameError::Serialization(error) => Self::Serialization(error),
+        }
+    }
+}
+
+impl From<FrameError> for WriteError {
+    fn from(error: FrameError) -> Self {
+        match error {
+            FrameError::Io(error) => Self::Write(error),
+            FrameError::Timeout => Self::Timeout,
+            FrameError::TooLarge(size) => Self::OutputTooLarge(size),
+            FrameError::Allocation => Self::BufferAllocation,
+            FrameError::Serialization(error) => Self::Serialization(error),
+        }
+    }
+}
+
+fn serialize_bounded<T: Serialize>(value: &T, limit: usize) -> Result<Vec<u8>, FrameError> {
     let mut writer = BoundedVecWriter::new(limit);
     match serde_json::to_writer(&mut writer, value) {
         Ok(()) => Ok(writer.buffer),
         Err(error) => match writer.failure {
-            Some(BufferFailure::TooLarge(size)) => Err(BoundedSerializationError::TooLarge(size)),
-            Some(BufferFailure::Allocation) => Err(BoundedSerializationError::Allocation),
-            None => Err(BoundedSerializationError::Serialization(error)),
+            Some(BufferFailure::TooLarge(size)) => Err(FrameError::TooLarge(size)),
+            Some(BufferFailure::Allocation) => Err(FrameError::Allocation),
+            None => Err(FrameError::Serialization(error)),
         },
     }
 }
@@ -1105,7 +1100,7 @@ mod tests {
         let over = "x".repeat(MAX_OUTPUT_SIZE - 1);
         assert!(matches!(
             serialize_bounded(&over, MAX_OUTPUT_SIZE),
-            Err(BoundedSerializationError::TooLarge(size)) if size > MAX_OUTPUT_SIZE
+            Err(FrameError::TooLarge(size)) if size > MAX_OUTPUT_SIZE
         ));
     }
 
@@ -1416,11 +1411,14 @@ mod tests {
         })
         .unwrap();
         let action = StringAction("ok".to_owned());
+        let before = admission.available_request_bytes();
+        let client_admission = admission.clone();
         let (client, mut server) = duplex(4096);
         let (rx, tx) = split(client);
         let server_task = tokio::spawn(async move {
             let _request = read_action(&mut server).await.unwrap();
             tokio::time::sleep(Duration::from_millis(30)).await;
+            assert_eq!(client_admission.available_request_bytes(), before);
             write_action_result(
                 ActionResult::Ok(nexigon_api::types::outputs::Empty::new()),
                 &mut server,
