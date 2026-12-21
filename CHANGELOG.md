@@ -77,6 +77,8 @@
   change under a checkpoint and verifies a fresh connection to Nexigon Hub
   before saving the profile. `protected-interfaces` keeps named interfaces
   under local control.
+- The Nix package builds with nixpkgs 26.11, which links AWS-LC from nixpkgs
+  instead of building the vendored copy.
 
 ### SDK
 
