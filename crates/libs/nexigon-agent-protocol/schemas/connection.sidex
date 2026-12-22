@@ -1,4 +1,12 @@
-//! Agent connection metadata exchanged during the multiplex handshake.
+//! Device server discovery and multiplex handshake metadata.
+
+/// Device servers returned by GET /api/v1/connect/discover.
+record DeviceServerDiscovery {
+    /// Ordered WSS endpoints for the authenticated device.
+    endpoints: [string],
+    /// Seconds the agent may reuse this list if discovery is unavailable.
+    max_age: u32,
+}
 
 /// Agent resource capacity advertised to a Hub.
 ///

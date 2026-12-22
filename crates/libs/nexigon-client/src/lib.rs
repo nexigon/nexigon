@@ -64,6 +64,7 @@ use thiserror::Error;
 use tokio::net::TcpStream;
 use tokio_tungstenite::MaybeTlsStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderMap;
 use tokio_tungstenite::tungstenite::http::header::RETRY_AFTER;
 use tracing::debug;
 use tracing::error;
@@ -92,6 +93,11 @@ pub use nexigon_rpc::ExecutionResult;
 
 use crate::external_key::ExternalSigningKey;
 use crate::websocket::WebSocketTransport;
+
+#[cfg(feature = "device-discovery")]
+mod discovery;
+#[cfg(feature = "device-discovery")]
+pub use discovery::DeviceConnector;
 
 mod external_key;
 mod websocket;
@@ -435,96 +441,33 @@ impl ClientBuilder {
         register_connection: bool,
         #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] interface: Option<&str>,
     ) -> Result<WebsocketConnection, ClientError> {
+        let (ws_url, plaintext) = self.websocket_url()?;
+        self.connect_at(&ws_url, plaintext, register_connection, interface)
+            .await
+    }
+
+    async fn connect_at(
+        &self,
+        ws_url: &Url,
+        plaintext: bool,
+        register_connection: bool,
+        #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] interface: Option<&str>,
+    ) -> Result<WebsocketConnection, ClientError> {
         info!("establishing websocket connection to Nexigon Hub");
         install_crypto_provider();
-        let (mut ws_url, plaintext) = self.websocket_url()?;
-        ws_url.set_path("/api/v1/connect/ws");
-        ws_url.set_query(None);
-        ws_url.set_fragment(None);
         debug!(ws_url = %ws_url, "websocket URL");
         let connector = if plaintext {
             debug!("explicitly using a plaintext WebSocket connection");
             tokio_tungstenite::Connector::Plain
         } else {
-            let root_store = if self.accept_invalid_certificates {
-                // The explicit development verifier does not consult trust roots. Avoid making
-                // that mode depend on a native store that may not exist in minimal containers.
-                rustls::RootCertStore::empty()
-            } else {
-                load_native_root_store()?
-            };
-            let client_builder = rustls::ClientConfig::builder().with_root_certificates(root_store);
-            let mut client_config = if let Some(identity) = &self.identity {
-                debug!("TLS has been enabled, using client certificate");
-                client_builder.with_client_cert_resolver(Arc::new(
-                    rustls::sign::SingleCertAndKey::from(identity.certified_key.clone()),
-                ))
-            } else {
-                debug!("TLS has been enabled but no client certificate has been provided");
-                client_builder.with_no_client_auth()
-            };
-            if self.accept_invalid_certificates {
-                warn!("TLS server certificate verification has been disabled");
-                let provider = rustls::crypto::CryptoProvider::get_default()
-                    .ok_or(ClientError::CryptoProviderUnavailable)?
-                    .clone();
-                client_config
-                    .dangerous()
-                    .set_certificate_verifier(Arc::new(AcceptAnyServerCertificate(provider)));
-            }
-            tokio_tungstenite::Connector::Rustls(Arc::new(client_config))
+            tokio_tungstenite::Connector::Rustls(Arc::new(self.tls_config().await?))
         };
         let mut request = ws_url.as_str().into_client_request()?;
-        request.headers_mut().append(
-            "Authorization",
-            format!("Bearer {}", self.token.stringify())
-                .try_into()
-                .unwrap(),
-        );
+        self.apply_credentials(request.headers_mut(), plaintext);
         request.headers_mut().append(
             "X-Register-Connection",
             register_connection.to_string().try_into().unwrap(),
         );
-        if let Some(organization) = &self.organization {
-            request.headers_mut().append(
-                "X-Nexigon-Organization",
-                organization
-                    .stringify()
-                    .try_into()
-                    .expect("organization IDs are valid header values"),
-            );
-        }
-        match &self.token {
-            ClientToken::DeploymentToken(token) => {
-                request
-                    .headers_mut()
-                    .append("X-Deployment-Token", token.stringify().try_into().unwrap());
-            }
-            ClientToken::OrganizationApiToken(_) => {}
-            ClientToken::UserToken(token) => {
-                request
-                    .headers_mut()
-                    .append("X-User-Token", token.stringify().try_into().unwrap());
-            }
-        }
-        if let Some(device_fingerprint) = &self.device_fingerprint {
-            request.headers_mut().append(
-                "X-Device-Fingerprint",
-                device_fingerprint.stringify().try_into().unwrap(),
-            );
-        }
-        if let Some(identity) = &self.identity
-            && plaintext
-        {
-            warn!("sending the client certificate over an explicitly allowed plaintext channel");
-            request.headers_mut().append(
-                "X-Client-Cert",
-                urlencoding::encode_binary(identity.certificate_pem.as_bytes())
-                    .into_owned()
-                    .try_into()
-                    .unwrap(),
-            );
-        }
         // Most agent connections are idle. Larger frames can grow this buffer
         // without reserving Tungstenite's 128 KiB default for every device.
         let websocket_config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
@@ -569,8 +512,95 @@ impl ClientBuilder {
         Ok(WebsocketConnection { connection })
     }
 
+    async fn tls_config(&self) -> Result<rustls::ClientConfig, ClientError> {
+        let root_store = if self.accept_invalid_certificates {
+            // The explicit development verifier does not consult trust roots. Avoid making
+            // that mode depend on a native store that may not exist in minimal containers.
+            rustls::RootCertStore::empty()
+        } else {
+            tokio::task::spawn_blocking(load_native_root_store)
+                .await
+                .map_err(|error| {
+                    ClientError::Other(format!("loading TLS roots failed: {error}"))
+                })??
+        };
+        let client_builder = rustls::ClientConfig::builder().with_root_certificates(root_store);
+        let mut client_config = if let Some(identity) = &self.identity {
+            debug!("TLS has been enabled, using client certificate");
+            client_builder.with_client_cert_resolver(Arc::new(
+                rustls::sign::SingleCertAndKey::from(identity.certified_key.clone()),
+            ))
+        } else {
+            debug!("TLS has been enabled but no client certificate has been provided");
+            client_builder.with_no_client_auth()
+        };
+        if self.accept_invalid_certificates {
+            warn!("TLS server certificate verification has been disabled");
+            let provider = rustls::crypto::CryptoProvider::get_default()
+                .ok_or(ClientError::CryptoProviderUnavailable)?
+                .clone();
+            client_config
+                .dangerous()
+                .set_certificate_verifier(Arc::new(AcceptAnyServerCertificate(provider)));
+        }
+        Ok(client_config)
+    }
+
+    fn apply_credentials(&self, headers: &mut HeaderMap, plaintext: bool) {
+        headers.append(
+            "Authorization",
+            format!("Bearer {}", self.token.stringify())
+                .try_into()
+                .unwrap(),
+        );
+        if let Some(organization) = &self.organization {
+            headers.append(
+                "X-Nexigon-Organization",
+                organization
+                    .stringify()
+                    .try_into()
+                    .expect("organization IDs are valid header values"),
+            );
+        }
+        match &self.token {
+            ClientToken::DeploymentToken(token) => {
+                headers.append("X-Deployment-Token", token.stringify().try_into().unwrap());
+            }
+            ClientToken::OrganizationApiToken(_) => {}
+            ClientToken::UserToken(token) => {
+                headers.append("X-User-Token", token.stringify().try_into().unwrap());
+            }
+        }
+        if let Some(device_fingerprint) = &self.device_fingerprint {
+            headers.append(
+                "X-Device-Fingerprint",
+                device_fingerprint.stringify().try_into().unwrap(),
+            );
+        }
+        if let Some(identity) = &self.identity
+            && plaintext
+        {
+            warn!("sending the client certificate over an explicitly allowed plaintext channel");
+            headers.append(
+                "X-Client-Cert",
+                urlencoding::encode_binary(identity.certificate_pem.as_bytes())
+                    .into_owned()
+                    .try_into()
+                    .unwrap(),
+            );
+        }
+    }
+
+    fn endpoint_url(&self, path: &str) -> Url {
+        let mut url = self.hub_url.clone();
+        url.set_path(path);
+        url.set_query(None);
+        url.set_fragment(None);
+        url
+    }
+
     fn websocket_url(&self) -> Result<(Url, bool), ClientError> {
-        let mut ws_url = self.hub_url.clone();
+        let mut ws_url = self.endpoint_url("/api/v1/connect/ws");
         match ws_url.scheme() {
             "https" => {
                 ws_url
@@ -701,6 +731,19 @@ pub enum ClientError {
     /// Invalid TLS configuration.
     #[error(transparent)]
     Tls(#[from] rustls::Error),
+    /// Discovery failed before receiving a valid response.
+    #[cfg(feature = "device-discovery")]
+    #[error("device discovery failed: {0}")]
+    DiscoveryRequest(#[source] reqwest::Error),
+    /// The configured Hub rejected discovery before any WebSocket upgrade.
+    #[cfg(feature = "device-discovery")]
+    #[error("device server discovery returned HTTP {status}")]
+    DiscoveryRejected {
+        /// Status returned by the discovery endpoint.
+        status: u16,
+        /// Delay requested by the Hub.
+        retry_after: Option<Duration>,
+    },
     /// Websocket error.
     #[error(transparent)]
     Ws(Box<tokio_tungstenite::tungstenite::Error>),
@@ -727,18 +770,26 @@ pub enum ClientError {
 impl ClientError {
     /// Time the server asked the client to wait before connecting again.
     ///
-    /// Read from the `Retry-After` header of a rejected WebSocket handshake.
+    /// Read from the `Retry-After` header of a rejected discovery or WebSocket request.
     /// Only the delay-seconds form of the header is supported.
     pub fn retry_after(&self) -> Option<Duration> {
+        #[cfg(feature = "device-discovery")]
+        if let Self::DiscoveryRejected { retry_after, .. } = self {
+            return *retry_after;
+        }
         let Self::Ws(error) = self else {
             return None;
         };
         let tokio_tungstenite::tungstenite::Error::Http(response) = error.as_ref() else {
             return None;
         };
-        let value = response.headers().get(RETRY_AFTER)?.to_str().ok()?;
-        value.trim().parse().ok().map(Duration::from_secs)
+        retry_after_delay(response.headers())
     }
+}
+
+fn retry_after_delay(headers: &HeaderMap) -> Option<Duration> {
+    let value = headers.get(RETRY_AFTER)?.to_str().ok()?;
+    value.trim().parse().ok().map(Duration::from_secs)
 }
 
 impl From<tokio_tungstenite::tungstenite::Error> for ClientError {

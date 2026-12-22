@@ -8,14 +8,19 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
+[features]
+device-discovery = ["dep:nexigon-agent-protocol", "dep:reqwest"]
+
 [dependencies]
 bytes.workspace = true
 futures.workspace = true
+nexigon-agent-protocol = { workspace = true, optional = true }
 nexigon-api.workspace = true
 nexigon-cert.workspace = true
 nexigon-ids.workspace = true
 nexigon-multiplex.workspace = true
 nexigon-rpc.workspace = true
+reqwest = { workspace = true, optional = true }
 rustls.workspace = true
 rustls-native-certs.workspace = true
 serde_json.workspace = true
@@ -29,4 +34,5 @@ x509-cert.workspace = true
 
 [dev-dependencies]
 rcgen.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 tokio-rustls = "0.26"

@@ -1,4 +1,5 @@
-//! Shared framing and connection metadata for Agent/Hub application protocols.
+//! Device discovery, connection metadata and framing shared by Nexigon Agent and Nexigon
+//! Hub.
 //!
 //! These codecs deliberately retain the legacy wire representation while enforcing
 //! resource limits before allocating a peer-declared payload. A peer that violates a
@@ -14,6 +15,7 @@ use tokio::io::AsyncRead;
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWrite;
 use tokio::io::AsyncWriteExt;
+use url::Url;
 
 sidex::include_bundle!(
     #[allow(warnings)]
@@ -21,6 +23,25 @@ sidex::include_bundle!(
 );
 
 pub use types::connection::AgentHello;
+pub use types::connection::DeviceServerDiscovery;
+
+/// Maximum number of connection attempts per discovery response.
+pub const MAX_DEVICE_SERVERS: usize = 3;
+/// Bound the discovery response before decoding JSON.
+pub const MAX_DISCOVERY_BYTES: usize = 16 * 1024;
+
+/// Only send deployment credentials to a secure device connection endpoint.
+pub fn device_server_url(endpoint: &str) -> Option<Url> {
+    let url = Url::parse(endpoint).ok()?;
+    (url.scheme() == "wss"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path() == "/api/v1/connect/ws"
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.as_str().len() <= 2048)
+        .then_some(url)
+}
 
 /// Maximum terminal data carried by one application frame.
 pub const MAX_TERMINAL_DATA_LEN: usize = 1024 * 1024;

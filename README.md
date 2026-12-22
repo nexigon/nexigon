@@ -42,6 +42,19 @@ The agent converts the Hub domain to an HTTPS endpoint. If the pairing value
 omits the domain, the agent instead tries the Hub endpoints from its
 provisioning configuration.
 
+## Device Connections
+
+Nexigon Agent uses the address saved during pairing or set in `hub-url`.
+With HTTPS certificate verification enabled, the running agent uses its
+deployment token and client certificate to ask Nexigon Hub which nodes can
+accept its persistent WebSocket. Allow outbound connections to the configured
+address and every node your operator advertises.
+
+Nexigon Hub supplies a preferred node and can include fallback addresses.
+Nexigon Agent repeats discovery when it reconnects. If discovery is disabled
+or Nexigon Hub predates discovery, the agent opens its WebSocket at the
+configured address.
+
 ## Development
 
 Install [mise](https://mise.jdx.dev/) and Nix with flakes enabled, then run:

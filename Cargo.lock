@@ -1390,6 +1390,7 @@ dependencies = [
  "sidex-build-rs",
  "thiserror 2.0.18",
  "tokio",
+ "url",
 ]
 
 [[package]]
@@ -1451,12 +1452,14 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "futures",
+ "nexigon-agent-protocol",
  "nexigon-api",
  "nexigon-cert",
  "nexigon-ids",
  "nexigon-multiplex",
  "nexigon-rpc",
  "rcgen",
+ "reqwest",
  "rustls",
  "rustls-native-certs",
  "serde_json",

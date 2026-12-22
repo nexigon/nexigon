@@ -11,6 +11,7 @@
 //! `Retry-After` header, the agent waits at least that long, up to the maximum,
 //! before the random delay.
 
+#[cfg(all(target_os = "linux", feature = "network"))]
 use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
@@ -19,6 +20,7 @@ use anyhow::Context;
 use jiff::Timestamp;
 use nexigon_client::ClientBuilder;
 use nexigon_client::ClientError;
+use nexigon_client::DeviceConnector;
 use nexigon_client::WebsocketConnection;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
@@ -90,7 +92,7 @@ pub(crate) fn reconnect_settings(config: &Config) -> anyhow::Result<ReconnectSet
 
 /// Establishes the connections of the agent's sessions.
 pub(crate) struct Reconnector {
-    client: Arc<ClientBuilder>,
+    connector: DeviceConnector,
     settings: ReconnectSettings,
     backoff: Backoff,
     /// Whether a connection has been attempted yet.
@@ -103,7 +105,7 @@ pub(crate) struct Reconnector {
 impl Reconnector {
     pub(crate) fn new(client: ClientBuilder, settings: ReconnectSettings) -> Self {
         Self {
-            client: Arc::new(client),
+            connector: DeviceConnector::new(client),
             settings,
             backoff: Backoff::new(settings.initial_delay, settings.max_delay),
             attempted: false,
@@ -114,7 +116,7 @@ impl Reconnector {
     /// Credentials and transport configuration for a separate, authenticated probe.
     #[cfg(all(target_os = "linux", feature = "network"))]
     pub(crate) fn client(&self) -> Arc<ClientBuilder> {
-        self.client.clone()
+        self.connector.client()
     }
 
     /// Record that a session has started on the last connection, which counts
@@ -141,6 +143,7 @@ impl Reconnector {
             && started_at.elapsed() >= self.settings.stable_after
         {
             self.backoff.reset();
+            self.connector.reset_preference();
         }
         let mut delay = if self.attempted {
             self.backoff.next_delay()
@@ -159,25 +162,17 @@ impl Reconnector {
                 link.next_attempt_at(None);
             }
             self.attempted = true;
-            let attempt =
-                tokio::time::timeout(self.settings.connect_timeout, self.client.connect());
             let result = tokio::select! {
                 biased;
                 () = shutdown.cancelled() => return Ok(None),
-                result = attempt => result,
+                result = self.connector.connect(self.settings.connect_timeout) => result,
             };
             let error = match result {
-                Ok(Ok(connection)) => return Ok(Some(connection)),
-                Ok(Err(error)) if is_permanent(&error) => {
+                Ok(connection) => return Ok(Some(connection)),
+                Err(error) if is_permanent(&error) => {
                     return Err(error).context("cannot connect to Nexigon Hub");
                 }
-                Ok(Err(error)) => error,
-                Err(_) => {
-                    warn!("connecting to Nexigon Hub timed out");
-                    link.attempt_failed("connecting to Nexigon Hub timed out".to_owned());
-                    delay = self.backoff.next_delay();
-                    continue;
-                }
+                Err(error) => error,
             };
             warn!(
                 error = format!("{error:#}"),

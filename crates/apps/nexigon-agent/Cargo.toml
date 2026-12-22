@@ -44,7 +44,7 @@ nexigon-agent-api.workspace = true
 nexigon-agent-protocol.workspace = true
 nexigon-api.workspace = true
 nexigon-cert.workspace = true
-nexigon-client.workspace = true
+nexigon-client = { workspace = true, features = ["device-discovery"] }
 nexigon-common.workspace = true
 nexigon-ids.workspace = true
 nexigon-multiplex.workspace = true
