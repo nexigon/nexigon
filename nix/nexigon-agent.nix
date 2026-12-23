@@ -24,15 +24,17 @@ let
   integrationEnabled =
     path: lib.attrByPath ([ "integrations" ] ++ path ++ [ "enabled" ]) false cfg.settings;
   # The integrations run `rugix-ctrl` and `rauc`, which the service needs on its path.
+  # Rugix Ctrl in turn runs `docker` for Compose apps.
+  rugixAppsIntegration = integrationEnabled [
+    "rugix"
+    "apps"
+  ];
   rugixIntegration =
     integrationEnabled [
       "rugix"
       "system-updates"
     ]
-    || integrationEnabled [
-      "rugix"
-      "apps"
-    ];
+    || rugixAppsIntegration;
   raucIntegration = integrationEnabled [
     "rauc"
     "system-updates"
@@ -144,6 +146,9 @@ in
         pkgs.systemd
       ]
       ++ optional rugixIntegration rugixCtrl
+      ++ optional (
+        rugixAppsIntegration && config.virtualisation.docker.enable
+      ) config.virtualisation.docker.package
       ++ optional raucIntegration pkgs.rauc;
       serviceConfig = {
         Type = "exec";

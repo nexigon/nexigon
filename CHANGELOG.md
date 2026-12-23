@@ -97,6 +97,11 @@
   `ecdsa-p384` for an ECDSA P-384 key. Signer scripts may also hold ML-DSA
   keys; for them, `sign` returns a pure ML-DSA signature over the message with
   an empty context.
+- The Nix package builds with nixpkgs 26.11, which links AWS-LC from nixpkgs
+  instead of building the vendored copy.
+- The NixOS module puts Docker on the service path when the Rugix apps
+  integration and Docker are both enabled, because Rugix Ctrl runs `docker` for
+  Compose apps.
 
 ### SDK
 

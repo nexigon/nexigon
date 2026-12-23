@@ -60,6 +60,9 @@
 
           env.NEXIGON_GIT_VERSION = self.shortRev or self.dirtyShortRev or "unknown";
 
+          nativeBuildInputs = [ pkgs.pkg-config ];
+          buildInputs = [ pkgs.aws-lc ];
+
           cargoLock = {
             lockFile = ./Cargo.lock;
             allowBuiltinFetchGit = true;
